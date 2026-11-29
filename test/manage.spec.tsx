@@ -511,7 +511,9 @@ describe('cancel, resume, close: the wallet signs and sends, the server confirms
             expect(wallet.connect).toHaveBeenCalledTimes(1);
             expect(wallet.connect).toHaveBeenCalledWith({ silent: true });
 
-            expect(bodies(fetch, `POST /subscriptions/sub_1/${action}`)).toEqual([{}]);
+            expect(bodies(fetch, `POST /subscriptions/sub_1/${action}`)).toEqual([
+                { features: ['signs-first'] },
+            ]);
             expect(bodies(fetch, `POST /subscriptions/sub_1/${action}/confirm`)).toEqual([
                 { signature: base58(wallet.signature) },
             ]);
@@ -1201,6 +1203,69 @@ describe('cancel, resume, close when Mesub pays the fee: the wallet signs, the s
         expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
     });
 
+    it("says the site's server must update @mesub/node when it has no submit route", async () => {
+        const { wallet } = setup({
+            overrides: {
+                'POST /subscriptions/sub_1/cancel': signsFirst,
+                'POST /subscriptions/sub_1/cancel/submit': () =>
+                    refusal(
+                        404,
+                        'not_found',
+                        'Cannot POST /api/mesub/subscriptions/sub_1/cancel/submit',
+                    ),
+            },
+        });
+
+        const dialog = await start('Cancel');
+
+        expect(
+            await within(dialog).findByRole('heading', { name: 'Cannot cancel it' }),
+        ).toBeTruthy();
+        expect(within(dialog).getByRole('alert').textContent).toBe(
+            "This site's server must update @mesub/node to do this.",
+        );
+        expect(within(dialog).queryByRole('button', { name: /Try again|Check again/ })).toBeNull();
+        expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops on Mesub's daily bound when the build is refused with it, with no Try again", async () => {
+        const { wallet } = setup({
+            overrides: {
+                'POST /subscriptions/sub_1/cancel': () =>
+                    refusal(429, 'sponsor_failures_reached', 'Too many failed today.'),
+            },
+        });
+
+        const dialog = await start('Cancel');
+
+        expect(
+            await within(dialog).findByRole('heading', { name: 'Cannot cancel it' }),
+        ).toBeTruthy();
+        expect(within(dialog).queryByRole('button', { name: 'Try again' })).toBeNull();
+        expect(wallet.signTransaction).not.toHaveBeenCalled();
+        expect(wallet.signAndSendTransaction).not.toHaveBeenCalled();
+    });
+
+    it('never sends a transaction whose fee another account pays', async () => {
+        const kora = new Uint8Array(32).fill(9);
+        // No signature yet, a legacy header, one account: another fee payer than the wallet.
+        const wire = Uint8Array.from([1, ...new Uint8Array(64), 1, 0, 0, 1, ...kora]);
+        const { fetch, wallet } = setup({
+            overrides: {
+                'POST /subscriptions/sub_1/cancel': () =>
+                    json(201, { transaction: base64(wire), last_valid_block_height: '100' }),
+            },
+        });
+
+        const dialog = await start('Cancel');
+
+        expect((await within(dialog).findByRole('alert')).textContent).toBe(
+            'This transaction is not paid by your wallet, so it was not sent.',
+        );
+        expect(wallet.signAndSendTransaction).not.toHaveBeenCalled();
+        expect(made(fetch)).not.toContain('POST /subscriptions/sub_1/cancel/confirm');
+    });
+
     it('keeps the classic path for a build without signs_first', async () => {
         const { fetch, wallet } = setup();
 
@@ -1212,6 +1277,48 @@ describe('cancel, resume, close when Mesub pays the fee: the wallet signs, the s
         expect(wallet.signAndSendTransaction).toHaveBeenCalledTimes(1);
         expect(wallet.signTransaction).not.toHaveBeenCalled();
         expect(made(fetch)).not.toContain('POST /subscriptions/sub_1/cancel/submit');
+    });
+});
+
+describe('a wallet that can only sign (Mesub-io/backend#742)', () => {
+    it('is never picked on its own when a wallet that can send shows the same account', async () => {
+        const only = registerWallet({
+            name: 'Signer Only',
+            connected: true,
+            without: ['solana:signAndSendTransaction'],
+        });
+        const { wallet } = setup({ wallet: { name: 'Full Wallet', connected: true } });
+
+        const dialog = await start('Cancel');
+
+        expect(
+            await within(dialog).findByRole('heading', { name: 'Subscription cancelled' }),
+        ).toBeTruthy();
+        expect(wallet.signAndSendTransaction).toHaveBeenCalledTimes(1);
+        expect(only.signTransaction).not.toHaveBeenCalled();
+    });
+
+    it('is listed after the wallets that can send, with what it cannot do', async () => {
+        const only = registerWallet({
+            name: 'Signer Only',
+            without: ['solana:signAndSendTransaction'],
+        });
+        const { wallet } = setup({ wallet: { name: 'Full Wallet' } });
+        // Neither is authorised on this site: a silent connect shares nothing.
+        only.connect.mockResolvedValueOnce({ accounts: [] });
+        wallet.connect.mockResolvedValueOnce({ accounts: [] });
+
+        const dialog = await start('Cancel');
+
+        const list = await within(dialog).findByRole('list', { name: 'Wallets in this browser' });
+        expect(
+            within(list)
+                .getAllByRole('button')
+                .map((button) => button.textContent),
+        ).toEqual(['Full Wallet', 'Signer Only']);
+        expect(within(dialog).getByRole('note').textContent).toBe(
+            'Signer Only cannot send a transaction, so it works only when Mesub pays the network fee.',
+        );
     });
 });
 

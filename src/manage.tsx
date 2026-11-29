@@ -1,6 +1,6 @@
 import { useWallets, type UiWallet } from '@wallet-standard/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { signedOut } from './api';
+import { routeMissing, signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
@@ -18,6 +18,7 @@ import {
 import type { MesubAction, MesubSubscription, Settled } from './types';
 import {
     connectAccounts,
+    feePayerOf,
     findConnected,
     hasFeature,
     inWords,
@@ -163,8 +164,15 @@ function consequence(
     return 'It is over. Closing it returns its deposit to your wallet.';
 }
 
-/** What it became, once Mesub confirmed. */
-function outcome(action: MesubAction, subscription: MesubSubscription): string {
+/**
+ * What it became, once Mesub confirmed. `signsFirst`: Mesub paid the fee,
+ * and its deposit, which a close gave back to Mesub, not to the wallet.
+ */
+function outcome(
+    action: MesubAction,
+    subscription: MesubSubscription,
+    signsFirst: boolean,
+): string {
     const until = moment(subscription.access_until ?? subscription.current_period_end);
     if (action === 'cancel') {
         return subscription.access && until
@@ -176,8 +184,14 @@ function outcome(action: MesubAction, subscription: MesubSubscription): string {
         if (next) return `Next charge ${next}.`;
         return subscription.access && until ? `You keep access until ${until}.` : 'It runs again.';
     }
-    return 'Its deposit is back in your wallet.';
+    return signsFirst ? 'It is closed.' : 'Its deposit is back in your wallet.';
 }
+
+/** Mesub's daily bound on the fees it pays: nothing more for now, so no Try again. */
+const BOUNDS = ['sponsor_attempts_reached', 'sponsor_failures_reached'];
+
+const bounded = (error: unknown) =>
+    error instanceof MesubClientError && error.code !== null && BOUNDS.includes(error.code);
 
 /**
  * What a submit refused or left unknown comes to (Mesub-io/backend#742). Unknown:
@@ -186,6 +200,17 @@ function outcome(action: MesubAction, subscription: MesubSubscription): string {
  * daily bound, nothing more for now.
  */
 function submitFailure(action: MesubAction, error: unknown): Failure {
+    // A server whose @mesub/node predates the route: trying again cannot help.
+    if (routeMissing(error)) {
+        return {
+            step: 'confirming',
+            title: `Cannot ${action} it`,
+            message: "This site's server must update @mesub/node to do this.",
+            moved: 'safe',
+            action: 'close',
+            icon: 'wallet',
+        };
+    }
     const status = error instanceof MesubClientError ? error.status : null;
     const code = error instanceof MesubClientError ? error.code : null;
     const unknown =
@@ -204,10 +229,10 @@ function submitFailure(action: MesubAction, error: unknown): Failure {
     }
     return {
         step: 'confirming',
-        title: status === 429 ? `Cannot ${action} it now` : 'It did not go through',
+        title: bounded(error) ? `Cannot ${action} it now` : 'It did not go through',
         message: messageOf(error),
         moved: 'safe',
-        action: status === 429 ? 'close' : 'retry',
+        action: bounded(error) ? 'close' : 'retry',
         icon: 'wallet',
     };
 }
@@ -359,7 +384,9 @@ export function Manage({
                 return;
             }
             const refused = error instanceof MesubClientError && error.status !== null;
-            if (refused && error.status !== 429 && latest.current.onRefused) {
+            // Mesub's daily bound on the fees it pays is a refusal for now, as final as any.
+            const final = refused && (error.status !== 429 || bounded(error));
+            if (final && latest.current.onRefused) {
                 latest.current.onRefused(error);
                 return;
             }
@@ -370,7 +397,7 @@ export function Manage({
                     message: messageOf(error),
                     moved: 'safe',
                     // Mesub's refusal is final for now; a silence is worth another try.
-                    action: refused && error.status !== 429 ? 'close' : 'retry',
+                    action: final ? 'close' : 'retry',
                     icon: 'wallet',
                 },
                 signer,
@@ -389,6 +416,23 @@ export function Manage({
                     message: `${signer.wallet.name} cannot ${inWords(needed)}. Open this account in another wallet, then try again.`,
                     moved: 'safe',
                     action: 'wallet',
+                    icon: 'wallet',
+                },
+                signer,
+            );
+            return;
+        }
+
+        // Sent by the wallet only when the wallet pays its fee: never one that names another payer.
+        const payer = feePayerOf(transaction);
+        if (!signsFirst && payer !== null && payer !== signer.account.address) {
+            fail(
+                {
+                    step: 'approve',
+                    title: `Cannot ${action} it`,
+                    message: 'This transaction is not paid by your wallet, so it was not sent.',
+                    moved: 'safe',
+                    action: 'close',
                     icon: 'wallet',
                 },
                 signer,
@@ -706,12 +750,7 @@ export function Manage({
                 <>
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
-                    <p>
-                        {/* Mesub paid its deposit when it paid the fee: it went back to Mesub. */}
-                        {view.signsFirst && action === 'close'
-                            ? 'It is closed.'
-                            : outcome(action, view.subscription)}
-                    </p>
+                    <p>{outcome(action, view.subscription, view.signsFirst)}</p>
                     {view.signature ? (
                         <Explorer
                             signature={view.signature}

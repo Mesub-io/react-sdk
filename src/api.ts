@@ -17,6 +17,14 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 // Submit and the confirms wait for the chain: about a minute.
 export const CHAIN_TIMEOUT_MS = 90_000;
 
+/**
+ * What this widget can do that the server serves only when asked, sent in a
+ * cancel, resume or close build's body (`features`): it can have the wallet
+ * sign first and submit it, when Mesub pays the fee (Mesub-io/backend#742).
+ * In the body, not a header: a header would need the site's CORS to allow it.
+ */
+export const CLIENT_FEATURES = ['signs-first'] as const;
+
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface ApiOptions {
@@ -240,7 +248,7 @@ export function createApi(options: ApiOptions): MesubApi {
             (await request(
                 'POST',
                 `${at(id)}/${action}`,
-                {},
+                { features: CLIENT_FEATURES },
                 REQUEST_TIMEOUT_MS,
             )) as unknown as WalletTransaction,
         payNow: async (id) => {

@@ -14,10 +14,15 @@ those of Mesub-io/react-sdk.
   (any truthy value) has the wallet sign it without sending it
   (`solana:signTransaction`) and posts it to `/subscriptions/:id/{action}/submit`
   of `@mesub/node`'s routes, which sends it; without it, the wallet signs,
-  sends and confirms as before. A wallet that can only sign is now offered
-  for these, and told to use another when the build wants it sent. The
-  approval says Mesub pays the fee, and on a resume that the wallet pays it
-  in the plan's token. Needs `@mesub/node` with the submit routes.
+  sends and confirms as before. The build's body says the widget can do it
+  (`features: ['signs-first']`), which `@mesub/node` needs before it asks
+  Mesub for it. A wallet that can only sign is now offered for these, after
+  the wallets that can send, which are always tried first; it is told to use
+  another when the build wants it sent, and a transaction whose fee another
+  account pays is never sent by the wallet. The approval says Mesub pays the
+  fee, and on a resume that the wallet pays it in the plan's token. Needs
+  `@mesub/node` with the submit routes: an older one is said to need an
+  update.
 
 ## 0.1.5 (2026-11-11)
 

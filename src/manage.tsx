@@ -1,10 +1,10 @@
 import { useWallets, type UiWallet } from '@wallet-standard/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { signedOut } from './api';
+import { routeMissing, signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
-import { moment, noChargeAt, planEnd, shortAddress } from './format';
+import { moment, noChargeAt, planEnd, shortAddress, tokenOf } from './format';
 import {
     Explorer,
     failureScreen,
@@ -16,7 +16,17 @@ import {
     type WalletView,
 } from './screens';
 import type { MesubAction, MesubSubscription, Settled } from './types';
-import { connectAccounts, findConnected, signAndSend, WalletError, type Signer } from './wallet';
+import {
+    connectAccounts,
+    feePayerOf,
+    findConnected,
+    hasFeature,
+    inWords,
+    signAndSend,
+    signOnly,
+    WalletError,
+    type Signer,
+} from './wallet';
 
 export interface ManageProps {
     subscription: MesubSubscription;
@@ -35,14 +45,23 @@ type View =
     | { name: 'finding' }
     | { name: 'wallet'; pick: WalletView }
     | { name: 'building'; signer: Signer }
-    | { name: 'approve'; signer: Signer }
-    | { name: 'confirming'; signer: Signer; signature: string }
-    | { name: 'done'; subscription: MesubSubscription; signature: string }
+    // `signsFirst`: Mesub pays the fee, the wallet only signs (Mesub-io/backend#742).
+    | { name: 'approve'; signer: Signer; signsFirst: boolean }
+    // `signature` once the wallet sent it; `signed`, the transaction signed only, once
+    // Mesub sends it. Its id is Mesub's fee payer's to sign, so it is not known here.
+    | { name: 'confirming'; signer: Signer; signature: string | null; signed: string | null }
+    | {
+          name: 'done';
+          subscription: MesubSubscription;
+          signature: string | null;
+          signsFirst: boolean;
+      }
     | {
           name: 'failed';
           failure: Failure;
           signer: Signer | null;
           signature: string | null;
+          signed: string | null;
           icon: string | undefined;
       }
     | { name: 'signed-out' };
@@ -65,6 +84,16 @@ const WORDS: Record<MesubAction, { ask: string; go: string; keep: string; done: 
         done: 'Subscription resumed',
     },
     close: { ask: 'Close', go: 'Close subscription', keep: 'Not now', done: 'Subscription closed' },
+};
+
+/** What the wallet is asked for, before it shows the transaction. */
+const APPROVE = {
+    sends: 'One transaction, sent by your wallet. It pays nothing but the network fee.',
+    // Mesub-io/backend#742: Mesub's fee payer pays the fee in SOL, and sends it.
+    signsFirst: 'One transaction, signed by your wallet. Mesub sends it and pays the network fee.',
+    // A resume Mesub pays for costs the wallet the subscribe's network fee, in the plan's token.
+    resumeSignsFirst: (unit: string) =>
+        `One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee in ${unit}.`,
 };
 
 const messageOf = (error: unknown) =>
@@ -135,8 +164,15 @@ function consequence(
     return 'It is over. Closing it returns its deposit to your wallet.';
 }
 
-/** What it became, once Mesub confirmed. */
-function outcome(action: MesubAction, subscription: MesubSubscription): string {
+/**
+ * What it became, once Mesub confirmed. `signsFirst`: Mesub paid the fee,
+ * and its deposit, which a close gave back to Mesub, not to the wallet.
+ */
+function outcome(
+    action: MesubAction,
+    subscription: MesubSubscription,
+    signsFirst: boolean,
+): string {
     const until = moment(subscription.access_until ?? subscription.current_period_end);
     if (action === 'cancel') {
         return subscription.access && until
@@ -148,12 +184,64 @@ function outcome(action: MesubAction, subscription: MesubSubscription): string {
         if (next) return `Next charge ${next}.`;
         return subscription.access && until ? `You keep access until ${until}.` : 'It runs again.';
     }
-    return 'Its deposit is back in your wallet.';
+    return signsFirst ? 'It is closed.' : 'Its deposit is back in your wallet.';
+}
+
+/** Mesub's daily bound on the fees it pays: nothing more for now, so no Try again. */
+const BOUNDS = ['sponsor_attempts_reached', 'sponsor_failures_reached'];
+
+const bounded = (error: unknown) =>
+    error instanceof MesubClientError && error.code !== null && BOUNDS.includes(error.code);
+
+/**
+ * What a submit refused or left unknown comes to (Mesub-io/backend#742). Unknown:
+ * the same signed transaction is submitted again, which Mesub settles, never
+ * signs twice. A refusal sent nothing: a new transaction, or, past Mesub's
+ * daily bound, nothing more for now.
+ */
+function submitFailure(action: MesubAction, error: unknown): Failure {
+    // A server whose @mesub/node predates the route: trying again cannot help.
+    if (routeMissing(error)) {
+        return {
+            step: 'confirming',
+            title: `Cannot ${action} it`,
+            message: "This site's server must update @mesub/node to do this.",
+            moved: 'safe',
+            action: 'close',
+            icon: 'wallet',
+        };
+    }
+    const status = error instanceof MesubClientError ? error.status : null;
+    const code = error instanceof MesubClientError ? error.code : null;
+    const unknown =
+        status === null ||
+        code === 'submit_in_progress' ||
+        (status >= 500 && code !== 'sponsor_unavailable');
+    if (unknown) {
+        return {
+            step: 'confirming',
+            title: 'Still confirming',
+            message: 'Mesub may have sent it. Wait a minute, then check again.',
+            moved: 'pending',
+            action: 'check',
+            icon: 'wallet',
+        };
+    }
+    return {
+        step: 'confirming',
+        title: bounded(error) ? `Cannot ${action} it now` : 'It did not go through',
+        message: messageOf(error),
+        moved: 'safe',
+        action: bounded(error) ? 'close' : 'retry',
+        icon: 'wallet',
+    };
 }
 
 /**
  * The window that cancels, resumes or closes one subscription: the wallet that
- * pays it signs and sends one transaction, then the server confirms it.
+ * pays it signs and sends one transaction, then the server confirms it. When
+ * Mesub pays the fee (`signs_first`), the wallet only signs it, and the server
+ * submits it.
  */
 export function Manage({
     subscription,
@@ -175,6 +263,8 @@ export function Manage({
     const [planName, setPlanName] = useState(subscription.plan ?? 'this subscription');
     // Its end date, which decides whether resuming brings a charge back.
     const [planEndsAt, setPlanEndsAt] = useState<string | null>(null);
+    // The plan's token, for the fee a resume Mesub pays for costs in it.
+    const [tokenUnit, setTokenUnit] = useState<string | null>(null);
 
     const alive = useRef(true);
     const attempt = useRef(0);
@@ -201,6 +291,7 @@ export function Manage({
                     if (!alive.current) return;
                     setPlanName(served.name);
                     setPlanEndsAt(served.ends_at);
+                    setTokenUnit(tokenOf(served).unit);
                 },
                 () => undefined,
             );
@@ -216,8 +307,9 @@ export function Manage({
         signer: Signer | null,
         signature: string | null = null,
         icon = signer?.wallet.icon,
+        signed: string | null = null,
     ) {
-        setView({ name: 'failed', failure, signer, signature, icon });
+        setView({ name: 'failed', failure, signer, signature, signed, icon });
     }
 
     // The wallet already showing the paying account signs; else the subscriber picks one.
@@ -279,8 +371,12 @@ export function Manage({
         const current = begin();
         setView({ name: 'building', signer });
         let transaction;
+        let signsFirst;
         try {
-            ({ transaction } = await api.build(action, subscription.id));
+            const built = await api.build(action, subscription.id);
+            transaction = built.transaction;
+            // Any truthy value: a server may write it `'wallet'`, as a subscribe does.
+            signsFirst = Boolean(built.signs_first);
         } catch (error) {
             if (!current()) return;
             if (signedOut(error)) {
@@ -288,7 +384,9 @@ export function Manage({
                 return;
             }
             const refused = error instanceof MesubClientError && error.status !== null;
-            if (refused && error.status !== 429 && latest.current.onRefused) {
+            // Mesub's daily bound on the fees it pays is a refusal for now, as final as any.
+            const final = refused && (error.status !== 429 || bounded(error));
+            if (final && latest.current.onRefused) {
                 latest.current.onRefused(error);
                 return;
             }
@@ -299,7 +397,7 @@ export function Manage({
                     message: messageOf(error),
                     moved: 'safe',
                     // Mesub's refusal is final for now; a silence is worth another try.
-                    action: refused && error.status !== 429 ? 'close' : 'retry',
+                    action: final ? 'close' : 'retry',
                     icon: 'wallet',
                 },
                 signer,
@@ -308,7 +406,69 @@ export function Manage({
         }
         if (!current()) return;
 
-        setView({ name: 'approve', signer });
+        // Picked before the build said which: a wallet may only sign, or only send.
+        const needed = signsFirst ? 'solana:signTransaction' : 'solana:signAndSendTransaction';
+        if (!hasFeature(signer.wallet, needed)) {
+            fail(
+                {
+                    step: 'approve',
+                    title: 'Use another wallet',
+                    message: `${signer.wallet.name} cannot ${inWords(needed)}. Open this account in another wallet, then try again.`,
+                    moved: 'safe',
+                    action: 'wallet',
+                    icon: 'wallet',
+                },
+                signer,
+            );
+            return;
+        }
+
+        // Sent by the wallet only when the wallet pays its fee: never one that names another payer.
+        const payer = feePayerOf(transaction);
+        if (!signsFirst && payer !== null && payer !== signer.account.address) {
+            fail(
+                {
+                    step: 'approve',
+                    title: `Cannot ${action} it`,
+                    message: 'This transaction is not paid by your wallet, so it was not sent.',
+                    moved: 'safe',
+                    action: 'close',
+                    icon: 'wallet',
+                },
+                signer,
+            );
+            return;
+        }
+
+        setView({ name: 'approve', signer, signsFirst });
+        if (signsFirst) {
+            let signed;
+            try {
+                // Signed only: Mesub's fee payer signs it too, and Mesub sends it.
+                ({ transaction: signed } = await signOnly(signer, chain, transaction));
+            } catch (error) {
+                if (!current()) return;
+                fail(
+                    {
+                        step: 'approve',
+                        title: 'Not approved',
+                        message:
+                            error instanceof WalletError
+                                ? error.message
+                                : `${signer.wallet.name} did not sign it.`,
+                        moved: 'safe',
+                        action: 'retry',
+                        icon: 'wallet',
+                    },
+                    signer,
+                );
+                return;
+            }
+            if (!current()) return;
+            await submit(signer, signed);
+            return;
+        }
+
         let signature;
         try {
             // The wallet signs AND sends this one: Mesub signs nothing of it.
@@ -340,7 +500,7 @@ export function Manage({
     // Also "Check again": the same confirm is answered the same, and sends nothing.
     async function confirm(signer: Signer, signature: string) {
         const current = begin();
-        setView({ name: 'confirming', signer, signature });
+        setView({ name: 'confirming', signer, signature, signed: null });
         try {
             const settled = await api.confirm(action, subscription.id, signature);
             latest.current.onChanged(settled.reason ? null : settled.subscription);
@@ -351,7 +511,14 @@ export function Manage({
                 return;
             }
             if (latest.current.onDone) latest.current.onDone(settled.subscription);
-            else setView({ name: 'done', subscription: settled.subscription, signature });
+            else {
+                setView({
+                    name: 'done',
+                    subscription: settled.subscription,
+                    signature,
+                    signsFirst: false,
+                });
+            }
         } catch (error) {
             if (!current()) return;
             if (signedOut(error)) {
@@ -384,12 +551,48 @@ export function Manage({
         }
     }
 
-    async function checkAgain(signer: Signer, signature: string) {
+    // Also "Check again" after a submit: the same transaction is settled again, never signed twice.
+    async function submit(signer: Signer, signed: string) {
+        const current = begin();
+        setView({ name: 'confirming', signer, signature: null, signed });
+        try {
+            const settled = await api.submitSigned(action, subscription.id, signed);
+            latest.current.onChanged(settled.reason ? null : settled.subscription);
+            if (!current()) return;
+            if (settled.reason) {
+                const failure = unsettled(action, settled);
+                fail(failure, signer, null, undefined, failure.moved === 'pending' ? signed : null);
+                return;
+            }
+            if (latest.current.onDone) latest.current.onDone(settled.subscription);
+            else {
+                setView({
+                    name: 'done',
+                    subscription: settled.subscription,
+                    signature: null,
+                    signsFirst: true,
+                });
+            }
+        } catch (error) {
+            if (!current()) return;
+            if (signedOut(error)) {
+                setView({ name: 'signed-out' });
+                return;
+            }
+            const failure = submitFailure(action, error);
+            // Perhaps sent: the lists may be out of date.
+            if (failure.moved === 'pending') latest.current.onChanged(null);
+            fail(failure, signer, null, undefined, failure.moved === 'pending' ? signed : null);
+        }
+    }
+
+    async function checkAgain(signer: Signer, sent: { signature: string } | { signed: string }) {
         if (checkingNow.current) return;
         checkingNow.current = true;
         setChecking(true);
         try {
-            await confirm(signer, signature);
+            if ('signature' in sent) await confirm(signer, sent.signature);
+            else await submit(signer, sent.signed);
         } finally {
             checkingNow.current = false;
             if (alive.current) setChecking(false);
@@ -431,7 +634,7 @@ export function Manage({
             onBack: toConfirm,
         });
     } else if (view.name === 'failed') {
-        const { failure, signer, signature } = view;
+        const { failure, signer, signature, signed } = view;
         screen = failureScreen({
             failure,
             titleId,
@@ -444,7 +647,9 @@ export function Manage({
             onAct: (next) => {
                 if (next === 'close') onClose();
                 else if (next === 'check' && signer && signature) {
-                    void checkAgain(signer, signature);
+                    void checkAgain(signer, { signature });
+                } else if (next === 'check' && signer && signed) {
+                    void checkAgain(signer, { signed });
                 } else if (next === 'wallet' || !signer) toWallets();
                 else void run(signer);
             },
@@ -506,7 +711,11 @@ export function Manage({
                     <Hero kind="wait" icon={view.signer.wallet.icon} />
                     <h2 id={titleId}>Approve in {view.signer.wallet.name}</h2>
                     <p>
-                        One transaction, sent by your wallet. It pays nothing but the network fee.
+                        {!view.signsFirst
+                            ? APPROVE.sends
+                            : action === 'resume'
+                              ? APPROVE.resumeSignsFirst(tokenUnit ?? "the plan's token")
+                              : APPROVE.signsFirst}
                     </p>
                     <button type="button" data-mesub-cancel="" onClick={onClose}>
                         Cancel
@@ -523,7 +732,13 @@ export function Manage({
                     <Hero kind="wait" icon={view.signer.wallet.icon} />
                     <h2 id={titleId}>Confirming on Solana</h2>
                     <p>This can take up to a minute.</p>
-                    <Explorer signature={view.signature} chain={chain} label="View transaction" />
+                    {view.signature ? (
+                        <Explorer
+                            signature={view.signature}
+                            chain={chain}
+                            label="View transaction"
+                        />
+                    ) : null}
                 </>
             ),
         };
@@ -535,8 +750,14 @@ export function Manage({
                 <>
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
-                    <p>{outcome(action, view.subscription)}</p>
-                    <Explorer signature={view.signature} chain={chain} label="View transaction" />
+                    <p>{outcome(action, view.subscription, view.signsFirst)}</p>
+                    {view.signature ? (
+                        <Explorer
+                            signature={view.signature}
+                            chain={chain}
+                            label="View transaction"
+                        />
+                    ) : null}
                     <button type="button" data-mesub-done="" onClick={onClose}>
                         Done
                     </button>

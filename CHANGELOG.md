@@ -5,6 +5,25 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
+## 0.1.6 (unreleased)
+
+- Ready for Mesub paying the network fee (Mesub-io/backend#742), so a wallet
+  with no SOL can subscribe, cancel, resume and close. The review shows a
+  `Network fee` row, in the plan's token, when the server's `costs` carry
+  `token_fee`. A cancel, resume or close whose build answers `signs_first`
+  (any truthy value) has the wallet sign it without sending it
+  (`solana:signTransaction`) and posts it to `/subscriptions/:id/{action}/submit`
+  of `@mesub/node`'s routes, which sends it; without it, the wallet signs,
+  sends and confirms as before. The build's body says the widget can do it
+  (`features: ['signs-first']`), which `@mesub/node` needs before it asks
+  Mesub for it. A wallet that can only sign is now offered for these, after
+  the wallets that can send, which are always tried first; it is told to use
+  another when the build wants it sent, and a transaction whose fee another
+  account pays is never sent by the wallet. The approval says Mesub pays the
+  fee, and on a resume that the wallet pays it in the plan's token. Needs
+  `@mesub/node` with the submit routes: an older one is said to need an
+  update.
+
 ## 0.1.5 (2026-11-11)
 
 - The dialog keeps its content height in in-app browsers that give a modal

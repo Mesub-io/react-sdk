@@ -113,6 +113,8 @@ dialog, from the plan to the receipt:
    (`POST /subscriptions`), and the dialog shows what it costs before the wallet
    is asked anything: the price, the next charge, the paying wallet, the deposit
    returned when the subscription is closed, the network fee, and the terms.
+   When Mesub pays the network fee, the review shows it as the `Network fee`
+   row, in the plan's token (`costs.token_fee`).
    From here to the receipt, the terms decide whether it is a single charge
    (`Amount: 2 USDC, a single charge`): no next charge is shown then, only the
    end of the access.
@@ -206,6 +208,12 @@ Each opens a dialog that says what it does, then runs two steps: your server
 builds a transaction (`POST /subscriptions/:id/cancel`, `/resume` or `/close`),
 the wallet **signs and sends it itself** (`solana:signAndSendTransaction`), and
 its signature goes to the matching `/confirm`. The list is read again after.
+When Mesub pays the network fee, the build answers `signs_first`: the wallet
+then only signs it (`solana:signTransaction`), and the signed transaction goes
+to the matching `/submit`, which sends it. A wallet with no SOL can do it; a
+resume then costs the network fee in the plan's token. So a wallet that can do
+either is offered, and one that cannot do what the build asks is told to use
+another.
 
 A late one (`unpaid`) also shows **Pay now** when paying can succeed: the
 customer pays the missed period at once, with nothing to sign, through
@@ -225,7 +233,8 @@ and **Pay now** is not offered meanwhile.
 
 Only the wallet that pays a subscription can sign for it. One already
 connected to your site is found without a prompt; otherwise the customer picks
-it. Closing returns the deposit to that wallet.
+it. Closing returns the deposit to whoever paid it: that wallet, or Mesub
+when it paid it.
 
 For a list of your own, `useSubscriptions` gives the same:
 

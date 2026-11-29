@@ -5,7 +5,15 @@ import type { DialogScreen } from './dialog';
 import { briefPrice, explorerUrl, fit, planUsd, tokenOf, unverifiedNote } from './format';
 import { onMobile, openInWalletLinks } from './mobile';
 import type { MesubPlan } from './types';
-import { isSolanaWallet, lacking, usable, type Purpose, type SolanaChain } from './wallet';
+import {
+    isSolanaWallet,
+    lacking,
+    ranked,
+    signsOnly,
+    usable,
+    type Purpose,
+    type SolanaChain,
+} from './wallet';
 
 const LAST_WALLET_KEY = 'mesub:last-wallet';
 
@@ -206,7 +214,10 @@ export function walletScreen({
     }
 
     const solana = wallets.filter(isSolanaWallet);
-    const capable = solana.filter((wallet) => usable(wallet, purpose));
+    const capable = ranked(
+        solana.filter((wallet) => usable(wallet, purpose)),
+        purpose,
+    );
     const unable = solana.filter((wallet) => !usable(wallet, purpose));
     const reload = (
         <button type="button" data-mesub-reload="" onClick={() => window.location.reload()}>
@@ -281,9 +292,16 @@ export function walletScreen({
     }
 
     // Installed, but missing what this takes: say which, and what it lacks.
-    const cannot = unable.map(
-        (wallet) => `${wallet.name} cannot ${lacking(wallet, purpose).join(' or ')}.`,
-    );
+    const cannot = [
+        ...unable.map(
+            (wallet) => `${wallet.name} cannot ${lacking(wallet, purpose).join(' or ')}.`,
+        ),
+        // Offered, last: it works only where Mesub pays the fee (Mesub-io/backend#742).
+        ...(purpose === 'manage' ? capable.filter(signsOnly) : []).map(
+            (wallet) =>
+                `${wallet.name} cannot send a transaction, so it works only when Mesub pays the network fee.`,
+        ),
+    ];
 
     if (capable.length === 0) {
         return {

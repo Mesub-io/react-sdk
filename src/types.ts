@@ -119,12 +119,28 @@ export interface MesubSubscription {
     confirmed_at: string | null;
 }
 
-/** What subscribing costs in SOL, in lamports. */
+/** What subscribing costs the wallet in SOL, in lamports. */
 export interface MesubCosts {
-    // Given back when the subscription is closed.
+    // Given back when the subscription is closed. "0" when Mesub fronts it.
     rent: { subscription: string; authority: string | null; total: string };
+    // "0" when Mesub pays it.
     fee: { signatures: number; per_signature: string; priority: string; total: string };
     total: string;
+    // Only when Mesub pays the network fee (Mesub-io/backend#742): the deposit it fronts,
+    // which goes back to Mesub on a close. Absent otherwise, and from an older server.
+    rent_fronted?: { subscription: string; authority: string | null; total: string };
+    // Only when Mesub pays the network fee: what the wallet pays it back, in the plan's
+    // token, beside the first payment. Absent or null otherwise.
+    token_fee?: MesubTokenFee | null;
+}
+
+/** A network fee paid back in the plan's token (Mesub-io/backend#742). */
+export interface MesubTokenFee {
+    // The token's base units.
+    amount: string;
+    mint: string;
+    symbol: string | null;
+    decimals: number;
 }
 
 /**
@@ -161,6 +177,10 @@ export interface WalletTransaction {
     last_valid_block_height: string;
     // As on `PreparedSubscription`. Null or absent from an older server.
     transaction_expires_at?: string | null;
+    // Truthy when Mesub pays the network fee (Mesub-io/backend#742): the wallet signs it
+    // without sending it, and submit sends it. `true` today; any truthy value reads the same.
+    // Absent: the wallet signs and sends it, then the server confirms it.
+    signs_first?: boolean | string;
 }
 
 /** One charge Mesub tried, as the merchant's server hands it on. */

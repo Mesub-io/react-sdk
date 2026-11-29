@@ -90,7 +90,7 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
     });
 
     it.each(['cancel', 'resume', 'close'] as const)(
-        'builds a %s as a JSON POST with nothing to say',
+        'builds a %s as a JSON POST that says it can sign first',
         async (action) => {
             const { api, fetch } = client(() =>
                 json(201, { transaction: 'dHg=', last_valid_block_height: '9' }),
@@ -106,7 +106,8 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
                 method: 'POST',
                 credentials: 'include',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-                body: {},
+                // Mesub-io/backend#742: in the body, so the site's CORS needs no new header.
+                body: { features: ['signs-first'] },
             });
         },
     );
@@ -122,6 +123,21 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
                 method: 'POST',
                 credentials: 'include',
                 body: { signature: 'sig58' },
+            });
+        },
+    );
+
+    it.each(['cancel', 'resume', 'close'] as const)(
+        'submits a %s signed only, when Mesub pays the fee',
+        async (action) => {
+            const { api, fetch } = client(() => json(201, { subscription: subscription() }));
+
+            await api.submitSigned(action, 'sub_1', 'AQID');
+            expect(sent(fetch)).toMatchObject({
+                url: `/api/mesub/subscriptions/sub_1/${action}/submit`,
+                method: 'POST',
+                credentials: 'include',
+                body: { transaction: 'AQID' },
             });
         },
     );

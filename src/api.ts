@@ -17,6 +17,14 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 // Submit and the confirms wait for the chain: about a minute.
 export const CHAIN_TIMEOUT_MS = 90_000;
 
+/**
+ * What this widget can do that the server serves only when asked, sent in a
+ * cancel, resume or close build's body (`features`): it can have the wallet
+ * sign first and submit it, when Mesub pays the fee (Mesub-io/backend#742).
+ * In the body, not a header: a header would need the site's CORS to allow it.
+ */
+export const CLIENT_FEATURES = ['signs-first'] as const;
+
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface ApiOptions {
@@ -37,6 +45,9 @@ export interface MesubApi {
     submit(id: string, signed: { transaction: string; terms_signature: string }): Promise<Settled>;
     build(action: MesubAction, id: string): Promise<WalletTransaction>;
     confirm(action: MesubAction, id: string, signature: string): Promise<Settled>;
+    // Sends what the wallet signed without sending, when the build said `signs_first`
+    // (Mesub-io/backend#742). Answered as the confirm is; the same one sent again is settled again.
+    submitSigned(action: MesubAction, id: string, transaction: string): Promise<Settled>;
     // Pays a late payment now (Mesub-io/backend#354): nothing to sign, the outcome comes with the pull.
     payNow(id: string): Promise<MesubSubscription>;
 }
@@ -237,7 +248,7 @@ export function createApi(options: ApiOptions): MesubApi {
             (await request(
                 'POST',
                 `${at(id)}/${action}`,
-                {},
+                { features: CLIENT_FEATURES },
                 REQUEST_TIMEOUT_MS,
             )) as unknown as WalletTransaction,
         payNow: async (id) => {
@@ -249,6 +260,13 @@ export function createApi(options: ApiOptions): MesubApi {
                 'POST',
                 `${at(id)}/${action}/confirm`,
                 { signature },
+                CHAIN_TIMEOUT_MS,
+            )) as unknown as Settled,
+        submitSigned: async (action, id, transaction) =>
+            (await request(
+                'POST',
+                `${at(id)}/${action}/submit`,
+                { transaction },
                 CHAIN_TIMEOUT_MS,
             )) as unknown as Settled,
     };

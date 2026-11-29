@@ -33,12 +33,12 @@ import {
     useSubscriptions,
     type MesubHeldSubscription,
 } from './subscriptions';
+import { DEPOSIT } from './deposit';
 import type { MesubAction, MesubPlan, MesubSubscriptionDetail } from './types';
 
-const ACTION: Record<MesubAction, string> = {
+const ACTION: Record<Exclude<MesubAction, 'close'>, string> = {
     cancel: 'Cancel subscription',
     resume: 'Resume subscription',
-    close: 'Close and get the deposit back',
 };
 
 const UPCOMING: Record<string, string> = { charge: 'Next charge', retry: 'Next try' };
@@ -345,7 +345,9 @@ export function SubscriptionDialog({
                         data-mesub-action={row.action}
                         onClick={() => void manage(row.id)}
                     >
-                        {ACTION[row.action]}
+                        {row.action === 'close'
+                            ? DEPOSIT.closeLabel(row.deposit)
+                            : ACTION[row.action]}
                     </button>
                 ) : null}
             </>

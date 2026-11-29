@@ -115,6 +115,9 @@ export interface MesubSubscription {
     // first). As Mesub last read the chain (Mesub-io/backend#402). Absent from an older server.
     closable?: boolean;
     closable_from?: string | null;
+    // Who paid its deposit and who gets it back (Mesub-io/backend#742). Null before it is
+    // confirmed; absent from an older server. Only `comes_back_to: 'wallet'` promises it back.
+    deposit?: MesubDeposit | null;
     created_at: string;
     confirmed_at: string | null;
 }
@@ -178,9 +181,26 @@ export interface WalletTransaction {
     // As on `PreparedSubscription`. Null or absent from an older server.
     transaction_expires_at?: string | null;
     // Truthy when Mesub pays the network fee (Mesub-io/backend#742): the wallet signs it
-    // without sending it, and submit sends it. `true` today; any truthy value reads the same.
-    // Absent: the wallet signs and sends it, then the server confirms it.
+    // without sending it, and submit sends it. `'wallet'` today; any truthy value reads the
+    // same. Absent: the wallet signs and sends it, then the server confirms it.
     signs_first?: boolean | string;
+    // Who pays its network fee: `mesub` with `signs_first`, else the `wallet`. Absent from an
+    // older server.
+    fee_paid_by?: string;
+    // Who paid the subscription's deposit and who gets it back. Absent from an older server.
+    deposit?: MesubDeposit;
+    // A resume Mesub pays the fee of: what the wallet pays it back in the plan's token, in
+    // this transaction. Absent otherwise.
+    token_fee?: MesubTokenFee;
+}
+
+/**
+ * Who paid a subscription's Solana deposit and who gets it back on its close
+ * (Mesub-io/backend#742): `wallet` or `mesub`; any other value is not the wallet.
+ */
+export interface MesubDeposit {
+    paid_by: string;
+    comes_back_to: string;
 }
 
 /** One charge Mesub tried, as the merchant's server hands it on. */

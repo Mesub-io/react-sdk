@@ -15,14 +15,20 @@ those of Mesub-io/react-sdk.
   (`solana:signTransaction`) and posts it to `/subscriptions/:id/{action}/submit`
   of `@mesub/node`'s routes, which sends it; without it, the wallet signs,
   sends and confirms as before. The build's body says the widget can do it
-  (`features: ['signs-first']`), which `@mesub/node` needs before it asks
-  Mesub for it. A wallet that can only sign is now offered for these, after
+  (`features: ['signs-first']`), which gates nothing. A wallet that can only sign is now offered for these, after
   the wallets that can send, which are always tried first; it is told to use
   another when the build wants it sent, and a transaction whose fee another
   account pays is never sent by the wallet. The approval says Mesub pays the
   fee, and on a resume that the wallet pays it in the plan's token. Needs
   `@mesub/node` with the submit routes: an older one is said to need an
   update.
+- The deposit is promised back to the wallet only where the server says it
+  comes back to the wallet (`deposit.comes_back_to`, Mesub-io/backend#742):
+  the list's notes, the Close button, and the close dialog before and after.
+  One Mesub paid says it goes back to Mesub; one whose holder is unknown, or
+  from a server that does not say, just says it can be closed. A resume Mesub
+  pays the fee of shows that fee, in the plan's token, before the wallet
+  approves (`token_fee` of the build).
 
 ## 0.1.5 (2026-11-11)
 

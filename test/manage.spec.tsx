@@ -296,7 +296,7 @@ describe('the list', () => {
             expect(within(held).queryByRole('button')).toBeNull();
             expect(within(held).getByText('Close from')).toBeTruthy();
             expect(held.querySelector('[data-mesub-subscription-note]')!.textContent).toMatch(
-                /Mesub will not collect it\. Close it once it ends/,
+                /Mesub will not collect it\. You can close it once it ends\.$/,
             );
         });
 
@@ -1091,6 +1091,115 @@ describe('cancel, resume, close when Mesub pays the fee: the wallet signs, the s
         expect(
             await within(dialog).findByText(
                 'One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee in USDC.',
+            ),
+        ).toBeTruthy();
+    });
+
+    // Mesub-io/backend#742, final: the resume's build carries its fee in the token.
+    it("shows a resume's network fee in the token, as the build carries it", async () => {
+        const held = subscription({ ...cancelled, access_until: '2999-01-01T00:00:00.000Z' });
+        const { wallet } = setup({
+            held: [held],
+            overrides: {
+                'POST /subscriptions/sub_1/resume': () =>
+                    json(201, {
+                        transaction: TX_BASE64,
+                        last_valid_block_height: '100',
+                        signs_first: 'wallet',
+                        fee_paid_by: 'mesub',
+                        deposit: { paid_by: 'mesub', comes_back_to: 'mesub' },
+                        token_fee: {
+                            amount: '10000',
+                            mint: plan.mint,
+                            symbol: 'USDC',
+                            decimals: 6,
+                        },
+                    }),
+            },
+        });
+        wallet.signTransaction.mockImplementation(() => new Promise(() => undefined));
+
+        const dialog = await start('Resume');
+
+        expect(
+            await within(dialog).findByText(
+                'One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee: 0.01 USDC.',
+            ),
+        ).toBeTruthy();
+    });
+
+    it.each([
+        [
+            'the wallet',
+            { paid_by: 'wallet', comes_back_to: 'wallet' },
+            'It is over. Closing it returns its deposit to your wallet.',
+            'Its deposit is back in your wallet.',
+        ],
+        [
+            'Mesub',
+            { paid_by: 'mesub', comes_back_to: 'mesub' },
+            'It is over. Closing it returns its deposit to Mesub, which paid it.',
+            'Its deposit went back to Mesub, which paid it.',
+        ],
+        [
+            'a holder this version does not name',
+            { paid_by: 'team', comes_back_to: 'team' },
+            'It is over. Closing it ends it for good.',
+            'It is closed.',
+        ],
+    ])(
+        'says where the deposit goes when %s gets it back',
+        async (_label, deposit, before, after) => {
+            setup({
+                held: [
+                    subscription({
+                        status: 'ended',
+                        end_reason: 'cancelled',
+                        access: false,
+                        deposit,
+                    }),
+                ],
+                overrides: {
+                    'POST /subscriptions/sub_1/close': () =>
+                        json(201, {
+                            transaction: TX_BASE64,
+                            last_valid_block_height: '100',
+                            deposit,
+                        }),
+                },
+            });
+
+            fireEvent.click(within(await row()).getByRole('button', { name: 'Close' }));
+            const dialog = await screen.findByRole('dialog');
+            expect(within(dialog).getByText(before)).toBeTruthy();
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Close subscription' }));
+
+            expect(
+                await within(dialog).findByRole('heading', { name: 'Subscription closed' }),
+            ).toBeTruthy();
+            expect(within(dialog).getByText(after)).toBeTruthy();
+        },
+    );
+
+    it('says the plan charges nothing more on a resume Mesub may pay the fee of', async () => {
+        const ends = new Date(Date.now() + 24 * 3_600_000).toISOString();
+        setup({
+            held: [
+                subscription({
+                    ...cancelled,
+                    access_until: new Date(Date.now() + 48 * 3_600_000).toISOString(),
+                    deposit: { paid_by: 'mesub', comes_back_to: 'mesub' },
+                }),
+            ],
+            overrides: { 'GET /plans/pro': () => json(200, { ...plan, ends_at: ends }) },
+        });
+
+        fireEvent.click(within(await row()).getByRole('button', { name: 'Resume' }));
+        const dialog = await screen.findByRole('dialog');
+
+        expect(
+            await within(dialog).findByText(
+                /The plan charges nothing more; the network fee shows before you approve\.$/,
             ),
         ).toBeTruthy();
     });
@@ -2149,17 +2258,39 @@ describe('what a card says under its dates', () => {
         expect(noteOf(held(over as Partial<MesubSubscription>, null))).toMatch(text);
     });
 
+    // Mesub-io/backend#742: the deposit is promised back only when the server says it goes to the wallet.
+    const wallets = { deposit: { paid_by: 'wallet', comes_back_to: 'wallet' } };
+    const mesubs = { deposit: { paid_by: 'mesub', comes_back_to: 'mesub' } };
+
     it('offers the deposit back on one stopped for good, and on a cancellation, once it can be closed', () => {
         expect(
-            noteOf(held({ status: 'stopped', stop_reason: 'authority_closed' }, 'close')),
+            noteOf(
+                held({ status: 'stopped', stop_reason: 'authority_closed', ...wallets }, 'close'),
+            ),
         ).toMatch(/Close it to get its deposit back\.$/);
-        expect(noteOf(held({ status: 'cancelled' }, 'close'))).toBe(
+        expect(noteOf(held({ status: 'cancelled', ...wallets }, 'close'))).toBe(
             'Cancelled, and over. Close it to get its deposit back.',
         );
     });
 
     it('offers the deposit back on an ended one only when it can be closed', () => {
-        expect(noteOf(held({ status: 'ended' }, 'close'))).toMatch(/deposit back/);
+        expect(noteOf(held({ status: 'ended', ...wallets }, 'close'))).toMatch(/deposit back/);
         expect(noteOf(held({ status: 'ended' }, null))).toBe('Ended. Nothing more is charged.');
+    });
+
+    it.each([
+        ['Mesub paid it', mesubs],
+        [
+            'a holder this version does not name',
+            { deposit: { paid_by: 'team', comes_back_to: 'team' } },
+        ],
+        ['no word of it', {}],
+    ])('promises no deposit back when %s', (_label, over) => {
+        expect(noteOf(held({ status: 'cancelled', ...over }, 'close'))).toBe(
+            'Cancelled, and over. You can close it.',
+        );
+        expect(noteOf(held({ status: 'ended', ...over }, 'close'))).toBe(
+            'Ended. You can close it.',
+        );
     });
 });

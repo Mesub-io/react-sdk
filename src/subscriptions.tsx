@@ -7,6 +7,7 @@ import {
     type ButtonHTMLAttributes,
     type HTMLAttributes,
 } from 'react';
+import { DEPOSIT } from './deposit';
 import { busyFor, signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubClientError } from './errors';
@@ -291,7 +292,7 @@ function stoppedNote(row: MesubHeldSubscription): string {
             return `Stopped: the missed payment was not paid by the date to pay by, and your access has ended. ${open}`;
         case 'authority_closed':
             return `Stopped: your wallet's approval for this token was closed for good, so no payment can go through any more, and your access has ended.${
-                row.action === 'close' ? ' Close it to get its deposit back.' : ''
+                row.action === 'close' ? ` ${DEPOSIT.closeNow(row.deposit)}` : ''
             }`;
         default:
             return 'Stopped after missed payments. Nothing more is charged.';
@@ -324,17 +325,17 @@ export function noteOf(row: MesubHeldSubscription): string | null {
             : 'The last payment did not go through. Add funds to the wallet, then pay now.';
     }
     if (row.status === 'cancelled') {
-        if (row.action === 'close') return 'Cancelled, and over. Close it to get its deposit back.';
+        if (row.action === 'close') return `Cancelled, and over. ${DEPOSIT.closeNow(row.deposit)}`;
         // Cancelled with a payment missed: no resume, and the payment is not collected.
         if (!row.access) {
-            return 'Cancelled. Your last payment was missed, so you have no access, and Mesub will not collect it. Close it once it ends to get its deposit back.';
+            return `Cancelled. Your last payment was missed, so you have no access, and Mesub will not collect it. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
         }
         return 'Cancelled. Resume before the end to keep it.';
     }
     if (row.status === 'stopped') return stoppedNote(row);
     if (row.status === 'ended') {
         return row.action === 'close'
-            ? 'Ended. Close it to get its deposit back.'
+            ? `Ended. ${DEPOSIT.closeNow(row.deposit)}`
             : 'Ended. Nothing more is charged.';
     }
     return null;

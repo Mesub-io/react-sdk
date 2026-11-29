@@ -296,7 +296,8 @@ describe('the list', () => {
             expect(within(held).queryByRole('button')).toBeNull();
             expect(within(held).getByText('Close from')).toBeTruthy();
             expect(held.querySelector('[data-mesub-subscription-note]')!.textContent).toMatch(
-                /Mesub will not collect it\. You can close it once it ends\.$/,
+                // No `deposit` served: an older server, where the wallet paid every one.
+                /Mesub will not collect it\. Close it once it ends to get its deposit back\.$/,
             );
         });
 
@@ -1004,7 +1005,13 @@ describe("what the merchant's server answers", () => {
 // Mesub-io/backend#742: Mesub pays the fee, the wallet only signs, the server submits.
 describe('cancel, resume, close when Mesub pays the fee: the wallet signs, the server submits', () => {
     const signsFirst = () =>
-        json(201, { transaction: TX_BASE64, last_valid_block_height: '100', signs_first: true });
+        json(201, {
+            transaction: TX_BASE64,
+            last_valid_block_height: '100',
+            signs_first: true,
+            fee_paid_by: 'mesub',
+            deposit: { paid_by: 'mesub', comes_back_to: 'mesub' },
+        });
     const SIGNED = base64(signedBy(new Uint8Array(64).fill(7), TX_BYTES));
 
     it.each([
@@ -1051,7 +1058,11 @@ describe('cancel, resume, close when Mesub pays the fee: the wallet signs, the s
             expect(made(fetch)).not.toContain(`POST /subscriptions/sub_1/${action}/confirm`);
             // Its id is Mesub's fee payer's signature, which the widget never sees.
             expect(within(dialog).queryByRole('link', { name: 'View transaction' })).toBeNull();
-            if (action === 'close') expect(within(dialog).getByText('It is closed.')).toBeTruthy();
+            if (action === 'close') {
+                expect(
+                    within(dialog).getByText('Its deposit went back to Mesub, which paid it.'),
+                ).toBeTruthy();
+            }
         },
     );
 
@@ -2278,13 +2289,19 @@ describe('what a card says under its dates', () => {
         expect(noteOf(held({ status: 'ended' }, null))).toBe('Ended. Nothing more is charged.');
     });
 
+    it('promises the deposit back when the server says nothing of it, as an older one', () => {
+        expect(noteOf(held({ status: 'cancelled' }, 'close'))).toBe(
+            'Cancelled, and over. Close it to get its deposit back.',
+        );
+    });
+
     it.each([
         ['Mesub paid it', mesubs],
         [
             'a holder this version does not name',
             { deposit: { paid_by: 'team', comes_back_to: 'team' } },
         ],
-        ['no word of it', {}],
+        ['it is not confirmed yet', { deposit: null }],
     ])('promises no deposit back when %s', (_label, over) => {
         expect(noteOf(held({ status: 'cancelled', ...over }, 'close'))).toBe(
             'Cancelled, and over. You can close it.',

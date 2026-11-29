@@ -1,12 +1,14 @@
 import type { MesubDeposit } from './types';
 
 /**
- * Whether closing gives the deposit back to the subscriber's wallet: only
- * when the server says so (Mesub-io/backend#742). Mesub gets back a deposit it
- * paid; a holder this version does not name, or none said, is not the wallet.
+ * Whether closing gives the deposit back to the subscriber's wallet
+ * (Mesub-io/backend#742): when the server says so, or says nothing, as one
+ * that predates it does, where the wallet paid every deposit. Mesub gets back
+ * a deposit it paid; a holder this version does not name is not the wallet,
+ * nor is a null one (not confirmed yet).
  */
 export function backToWallet(deposit: MesubDeposit | null | undefined): boolean {
-    return deposit?.comes_back_to === 'wallet';
+    return deposit === undefined || deposit?.comes_back_to === 'wallet';
 }
 
 const toMesub = (deposit: MesubDeposit | null | undefined) => deposit?.comes_back_to === 'mesub';

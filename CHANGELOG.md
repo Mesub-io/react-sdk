@@ -25,8 +25,9 @@ those of Mesub-io/react-sdk.
 - The deposit is promised back to the wallet only where the server says it
   comes back to the wallet (`deposit.comes_back_to`, Mesub-io/backend#742):
   the list's notes, the Close button, and the close dialog before and after.
-  One Mesub paid says it goes back to Mesub; one whose holder is unknown, or
-  from a server that does not say, just says it can be closed. A resume Mesub
+  One Mesub paid says it goes back to Mesub; one whose holder this version
+  does not name just says it can be closed. A server that does not serve
+  `deposit` yet reads as the wallet's, as every deposit was before. A resume Mesub
   pays the fee of shows that fee, in the plan's token, before the wallet
   approves (`token_fee` of the build).
 

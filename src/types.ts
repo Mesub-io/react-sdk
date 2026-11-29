@@ -116,7 +116,7 @@ export interface MesubSubscription {
     closable?: boolean;
     closable_from?: string | null;
     // Who paid its deposit and who gets it back (Mesub-io/backend#742). Null before it is
-    // confirmed; absent from an older server. Only `comes_back_to: 'wallet'` promises it back.
+    // confirmed; absent from an older server, where the wallet paid every one: read as wallet.
     deposit?: MesubDeposit | null;
     created_at: string;
     confirmed_at: string | null;

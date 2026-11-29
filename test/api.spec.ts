@@ -126,6 +126,21 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
         },
     );
 
+    it.each(['cancel', 'resume', 'close'] as const)(
+        'submits a %s signed only, when Mesub pays the fee',
+        async (action) => {
+            const { api, fetch } = client(() => json(201, { subscription: subscription() }));
+
+            await api.submitSigned(action, 'sub_1', 'AQID');
+            expect(sent(fetch)).toMatchObject({
+                url: `/api/mesub/subscriptions/sub_1/${action}/submit`,
+                method: 'POST',
+                credentials: 'include',
+                body: { transaction: 'AQID' },
+            });
+        },
+    );
+
     it('takes an absolute endpoint, and one written with a trailing slash', async () => {
         const { api, fetch } = client(() => json(200, plan), 'https://shop.test/api/mesub/');
 

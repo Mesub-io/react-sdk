@@ -18,6 +18,7 @@ import {
     termsCancelUrl,
     termsFacts,
     termsSingleCharge,
+    tokenFeeOf,
 } from './format';
 import {
     Explorer,
@@ -1038,7 +1039,9 @@ function stageScreen(props: {
     }
 
     if (view.name === 'review') {
-        const { terms } = view.prepared;
+        const { terms, costs } = view.prepared;
+        // Only when Mesub pays the network fee (Mesub-io/backend#742): the wallet pays it back.
+        const networkFee = tokenFeeOf(costs?.token_fee, plan);
         const nextCharge = new Date(Date.now() + plan.period_hours * 3_600_000);
         // Nor a date past the plan's end, whatever the terms say: the row would promise a charge.
         const chargedAgain = !single && !chargedOnce(plan);
@@ -1056,7 +1059,7 @@ function stageScreen(props: {
                             {view.notice}
                         </p>
                     ) : null}
-                    {/* Two facts only: the price is above, and the wallet shows the SOL it costs. */}
+                    {/* Few facts: the price is above, and the wallet shows the SOL it costs, if any. */}
                     <dl data-mesub-summary="">
                         <div data-mesub-row="">
                             <dt>Pays from</dt>
@@ -1065,6 +1068,12 @@ function stageScreen(props: {
                                 {shortAddress(account.address)}
                             </dd>
                         </div>
+                        {networkFee ? (
+                            <div data-mesub-row="">
+                                <dt>Network fee</dt>
+                                <dd>{networkFee}</dd>
+                            </div>
+                        ) : null}
                         {chargedAgain ? (
                             <div data-mesub-row="">
                                 <dt>Next charge</dt>

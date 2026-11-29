@@ -192,6 +192,37 @@ describe('subscribing, from the click to Done', () => {
         expect(within(dialog).getByText('Next charge')).toBeTruthy();
     });
 
+    // Mesub-io/backend#742: Mesub pays the fee in SOL, the wallet pays it back in the token.
+    it('shows the network fee in the token when Mesub pays it, and none otherwise', async () => {
+        const sponsored = prepared();
+        sponsored.costs = {
+            rent: { subscription: '0', authority: null, total: '0' },
+            fee: { signatures: 2, per_signature: '0', priority: '0', total: '0' },
+            total: '0',
+            rent_fronted: { subscription: '2039280', authority: '1500000', total: '3539280' },
+            token_fee: {
+                amount: '10000',
+                mint: plan.mint,
+                symbol: 'USDC',
+                decimals: 6,
+            },
+        };
+        setup({ overrides: { 'POST /subscriptions': () => json(201, sponsored) } });
+
+        const dialog = await toReview();
+
+        const row = within(dialog).getByText('Network fee').parentElement!;
+        expect(within(row).getByText('0.01 USDC')).toBeTruthy();
+    });
+
+    it('shows no network fee row on a subscribe the wallet pays in SOL', async () => {
+        setup();
+
+        const dialog = await toReview();
+
+        expect(within(dialog).queryByText('Network fee')).toBeNull();
+    });
+
     it('announces no next charge when the plan ends before it', async () => {
         // A period is 72 hours: the plan ends in 24.
         const ends = new Date(Date.now() + 24 * 3_600_000).toISOString();

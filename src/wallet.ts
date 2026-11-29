@@ -40,13 +40,16 @@ export interface Signer {
 
 /**
  * Subscribing signs the terms, then the transaction without sending it: Mesub
- * co-signs and sends. Managing sends one transaction from the wallet itself.
+ * co-signs and sends. Managing sends one transaction from the wallet itself,
+ * or signs it only when Mesub pays its fee and sends it (Mesub-io/backend#742).
  */
 export type Purpose = 'subscribe' | 'manage';
 
-const NEEDS: Record<Purpose, readonly string[]> = {
+/** Each entry is needed; a list in it is any one of its features. */
+const NEEDS: Record<Purpose, readonly (string | readonly string[])[]> = {
     subscribe: ['solana:signMessage', 'solana:signTransaction'],
-    manage: ['solana:signAndSendTransaction'],
+    // Which one is needed is known once the transaction is built.
+    manage: [['solana:signAndSendTransaction', 'solana:signTransaction']],
 };
 
 const IN_WORDS: Record<string, string> = {
@@ -62,11 +65,22 @@ export function isSolanaWallet(wallet: UiWallet): boolean {
     return wallet.chains.some(isSolana) && wallet.features.includes('standard:connect');
 }
 
+/** Whether the wallet has that feature. */
+export function hasFeature(wallet: UiWallet, feature: string): boolean {
+    return (wallet.features as readonly string[]).includes(feature);
+}
+
+/** A feature in words: `send a transaction`. */
+export function inWords(feature: string): string {
+    return IN_WORDS[feature] ?? feature;
+}
+
 /** What the wallet cannot do for that purpose, in words. Empty when it can do it all. */
 export function lacking(wallet: UiWallet, purpose: Purpose): string[] {
+    const has = (feature: string) => hasFeature(wallet, feature);
     return NEEDS[purpose]
-        .filter((feature) => !(wallet.features as readonly string[]).includes(feature))
-        .map((feature) => IN_WORDS[feature]!);
+        .filter((need) => (typeof need === 'string' ? !has(need) : !need.some(has)))
+        .map((need) => (typeof need === 'string' ? [need] : need).map(inWords).join(' or '));
 }
 
 export function usable(wallet: UiWallet, purpose: Purpose): boolean {

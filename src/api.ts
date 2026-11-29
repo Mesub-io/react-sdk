@@ -37,6 +37,9 @@ export interface MesubApi {
     submit(id: string, signed: { transaction: string; terms_signature: string }): Promise<Settled>;
     build(action: MesubAction, id: string): Promise<WalletTransaction>;
     confirm(action: MesubAction, id: string, signature: string): Promise<Settled>;
+    // Sends what the wallet signed without sending, when the build said `signs_first`
+    // (Mesub-io/backend#742). Answered as the confirm is; the same one sent again is settled again.
+    submitSigned(action: MesubAction, id: string, transaction: string): Promise<Settled>;
     // Pays a late payment now (Mesub-io/backend#354): nothing to sign, the outcome comes with the pull.
     payNow(id: string): Promise<MesubSubscription>;
 }
@@ -249,6 +252,13 @@ export function createApi(options: ApiOptions): MesubApi {
                 'POST',
                 `${at(id)}/${action}/confirm`,
                 { signature },
+                CHAIN_TIMEOUT_MS,
+            )) as unknown as Settled,
+        submitSigned: async (action, id, transaction) =>
+            (await request(
+                'POST',
+                `${at(id)}/${action}/submit`,
+                { transaction },
                 CHAIN_TIMEOUT_MS,
             )) as unknown as Settled,
     };

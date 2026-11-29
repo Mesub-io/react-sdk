@@ -1,4 +1,4 @@
-import type { MesubPlan } from './types';
+import type { MesubPlan, MesubTokenFee } from './types';
 import type { SolanaChain } from './wallet';
 
 /** `2000000` at 6 decimals is `2`, `2500000` is `2.5`: exact, no float. */
@@ -107,6 +107,20 @@ export function tokenOf(plan: Priced): TokenText {
 /** The one way an amount is written: `30,000 Bonk`, `1 USDC`, `30,000 DezX…B263`. */
 export function priceOf(plan: Priced & Pick<MesubPlan, 'amount_display'>): string {
     return `${grouped(plan.amount_display)} ${tokenOf(plan).unit}`;
+}
+
+/**
+ * The network fee a wallet pays Mesub back in the plan's token
+ * (Mesub-io/backend#742), written as a price is: `0.01 USDC`. Null when there
+ * is none. Another mint than the plan's is named by its address, never by a
+ * symbol the widget cannot vouch for.
+ */
+export function tokenFeeOf(fee: MesubTokenFee | null | undefined, plan: Priced): string | null {
+    if (!fee || !/^\d+$/.test(fee.amount) || !Number.isInteger(fee.decimals) || fee.decimals < 0) {
+        return null;
+    }
+    const unit = fee.mint === plan.mint ? tokenOf(plan).unit : shortAddress(fee.mint);
+    return `${grouped(formatAmount(fee.amount, fee.decimals))} ${unit}`;
 }
 
 const UNITS = ['K', 'M', 'B', 'T'];

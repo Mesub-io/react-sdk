@@ -4,7 +4,8 @@ import { routeMissing, signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
-import { moment, noChargeAt, planEnd, shortAddress, tokenOf } from './format';
+import { DEPOSIT } from './deposit';
+import { moment, noChargeAt, planEnd, shortAddress, tokenFeeOf, tokenOf } from './format';
 import {
     Explorer,
     failureScreen,
@@ -15,7 +16,7 @@ import {
     type Failure,
     type WalletView,
 } from './screens';
-import type { MesubAction, MesubSubscription, Settled } from './types';
+import type { MesubAction, MesubDeposit, MesubPlan, MesubSubscription, Settled } from './types';
 import {
     connectAccounts,
     feePayerOf,
@@ -46,7 +47,8 @@ type View =
     | { name: 'wallet'; pick: WalletView }
     | { name: 'building'; signer: Signer }
     // `signsFirst`: Mesub pays the fee, the wallet only signs (Mesub-io/backend#742).
-    | { name: 'approve'; signer: Signer; signsFirst: boolean }
+    // `fee`: what a resume Mesub pays for costs the wallet in the plan's token, written out.
+    | { name: 'approve'; signer: Signer; signsFirst: boolean; fee: string | null }
     // `signature` once the wallet sent it; `signed`, the transaction signed only, once
     // Mesub sends it. Its id is Mesub's fee payer's to sign, so it is not known here.
     | { name: 'confirming'; signer: Signer; signature: string | null; signed: string | null }
@@ -54,7 +56,8 @@ type View =
           name: 'done';
           subscription: MesubSubscription;
           signature: string | null;
-          signsFirst: boolean;
+          // Who got the deposit back, as the build said it: the subscription's own otherwise.
+          deposit: MesubDeposit | null | undefined;
       }
     | {
           name: 'failed';
@@ -94,6 +97,9 @@ const APPROVE = {
     // A resume Mesub pays for costs the wallet the subscribe's network fee, in the plan's token.
     resumeSignsFirst: (unit: string) =>
         `One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee in ${unit}.`,
+    // The same, with the fee the build carries (Mesub-io/backend#742).
+    resumeFee: (fee: string) =>
+        `One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee: ${fee}.`,
 };
 
 const messageOf = (error: unknown) =>
@@ -155,23 +161,23 @@ function consequence(
     if (action === 'resume') {
         // The plan ends before a charge can run: resuming brings none back.
         if (end && until && noChargeAt(Date.parse(end), planEndsAt)) {
-            return `It runs again until ${planEnd(planEndsAt)}, when the plan ends. Nothing more is charged.`;
+            // Mesub paid its deposit, so it may pay this fee too, for one in the token: not "nothing".
+            return subscription.deposit?.paid_by === 'mesub'
+                ? `It runs again until ${planEnd(planEndsAt)}, when the plan ends. The plan charges nothing more; the network fee shows before you approve.`
+                : `It runs again until ${planEnd(planEndsAt)}, when the plan ends. Nothing more is charged.`;
         }
         return until
             ? `Charges start again on ${until}, as before.`
             : 'Charges start again, as before.';
     }
-    return 'It is over. Closing it returns its deposit to your wallet.';
+    return DEPOSIT.closing(subscription.deposit);
 }
 
-/**
- * What it became, once Mesub confirmed. `signsFirst`: Mesub paid the fee,
- * and its deposit, which a close gave back to Mesub, not to the wallet.
- */
+/** What it became, once Mesub confirmed. `deposit`: who got it back, on a close. */
 function outcome(
     action: MesubAction,
     subscription: MesubSubscription,
-    signsFirst: boolean,
+    deposit: MesubDeposit | null | undefined,
 ): string {
     const until = moment(subscription.access_until ?? subscription.current_period_end);
     if (action === 'cancel') {
@@ -184,7 +190,7 @@ function outcome(
         if (next) return `Next charge ${next}.`;
         return subscription.access && until ? `You keep access until ${until}.` : 'It runs again.';
     }
-    return signsFirst ? 'It is closed.' : 'Its deposit is back in your wallet.';
+    return DEPOSIT.closed(deposit);
 }
 
 /** Mesub's daily bound on the fees it pays: nothing more for now, so no Try again. */
@@ -265,6 +271,10 @@ export function Manage({
     const [planEndsAt, setPlanEndsAt] = useState<string | null>(null);
     // The plan's token, for the fee a resume Mesub pays for costs in it.
     const [tokenUnit, setTokenUnit] = useState<string | null>(null);
+    // The plan as served, for a fee in its token written as its price is.
+    const [servedPlan, setServedPlan] = useState<MesubPlan | null>(null);
+    // Who paid the deposit and gets it back, as the last build said it.
+    const deposit = useRef<MesubDeposit | null | undefined>(subscription.deposit);
 
     const alive = useRef(true);
     const attempt = useRef(0);
@@ -292,6 +302,7 @@ export function Manage({
                     setPlanName(served.name);
                     setPlanEndsAt(served.ends_at);
                     setTokenUnit(tokenOf(served).unit);
+                    setServedPlan(served);
                 },
                 () => undefined,
             );
@@ -372,11 +383,15 @@ export function Manage({
         setView({ name: 'building', signer });
         let transaction;
         let signsFirst;
+        let fee: string | null = null;
         try {
             const built = await api.build(action, subscription.id);
             transaction = built.transaction;
             // Any truthy value: a server may write it `'wallet'`, as a subscribe does.
             signsFirst = Boolean(built.signs_first);
+            // Fresher than the subscription read before: what the account on chain says.
+            deposit.current = built.deposit ?? subscription.deposit;
+            fee = servedPlan ? tokenFeeOf(built.token_fee, servedPlan) : null;
         } catch (error) {
             if (!current()) return;
             if (signedOut(error)) {
@@ -440,7 +455,7 @@ export function Manage({
             return;
         }
 
-        setView({ name: 'approve', signer, signsFirst });
+        setView({ name: 'approve', signer, signsFirst, fee });
         if (signsFirst) {
             let signed;
             try {
@@ -516,7 +531,7 @@ export function Manage({
                     name: 'done',
                     subscription: settled.subscription,
                     signature,
-                    signsFirst: false,
+                    deposit: deposit.current,
                 });
             }
         } catch (error) {
@@ -570,7 +585,7 @@ export function Manage({
                     name: 'done',
                     subscription: settled.subscription,
                     signature: null,
-                    signsFirst: true,
+                    deposit: deposit.current,
                 });
             }
         } catch (error) {
@@ -714,7 +729,9 @@ export function Manage({
                         {!view.signsFirst
                             ? APPROVE.sends
                             : action === 'resume'
-                              ? APPROVE.resumeSignsFirst(tokenUnit ?? "the plan's token")
+                              ? view.fee
+                                  ? APPROVE.resumeFee(view.fee)
+                                  : APPROVE.resumeSignsFirst(tokenUnit ?? "the plan's token")
                               : APPROVE.signsFirst}
                     </p>
                     <button type="button" data-mesub-cancel="" onClick={onClose}>
@@ -750,7 +767,7 @@ export function Manage({
                 <>
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
-                    <p>{outcome(action, view.subscription, view.signsFirst)}</p>
+                    <p>{outcome(action, view.subscription, view.deposit)}</p>
                     {view.signature ? (
                         <Explorer
                             signature={view.signature}

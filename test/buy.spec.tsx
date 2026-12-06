@@ -227,7 +227,12 @@ describe('offer words', () => {
             access_until: new Date(now + 5 * DAY).toISOString(),
         });
         expect(purchaseAccess(running, now)).toMatchObject({ live: true });
-        expect(purchaseAccess(running, now).term).toMatch(/^Until /);
+        expect(purchaseAccess(running, now).term).toMatch(/^Until .*, 5 days left$/);
+        const last = purchase({
+            access_kind: 'pass',
+            access_until: new Date(now + 3_600_000).toISOString(),
+        });
+        expect(purchaseAccess(last, now).term).toMatch(/, 1 day left$/);
 
         const over = purchase({
             access_kind: 'pass',

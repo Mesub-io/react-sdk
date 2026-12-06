@@ -54,7 +54,7 @@ export function usePurchases(enabled = true): UsePurchasesResult {
     return { state, purchases, hasMore, error, reload: read };
 }
 
-/** "Lifetime", or "Until 12 Jan 2027" / "Ended 12 Jan 2027" on a pass. */
+/** "Lifetime", or "Until Jan 12, 2027, 18 days left" / "Ended Jan 12, 2027" on a pass. */
 export function purchaseAccess(
     purchase: MesubPurchase,
     now = Date.now(),
@@ -66,7 +66,11 @@ export function purchaseAccess(
     const until = Date.parse(purchase.access_until ?? '');
     const live = Number.isNaN(until) || until > now;
     const date = day(purchase.access_until) ?? '';
-    return { term: live ? `Until ${date}` : `Ended ${date}`, live };
+    if (!live) return { term: `Ended ${date}`, live };
+    if (Number.isNaN(until)) return { term: 'Pass', live };
+    // Whole days left, the last one counted: a pass ending tonight has 1 day left.
+    const left = Math.max(1, Math.ceil((until - now) / 86_400_000));
+    return { term: `Until ${date}, ${left} ${left === 1 ? 'day' : 'days'} left`, live };
 }
 
 /** One purchase, laid out as a subscription row is. */

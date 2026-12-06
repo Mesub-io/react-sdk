@@ -270,6 +270,38 @@ function Mine() {
 
 Fields are as `@mesub/node` serves them: snake case, dates as ISO strings.
 
+## Buy once
+
+```tsx
+import { BuyButton } from '@mesub/react';
+
+<BuyButton offer="<offer id>" />;
+```
+
+Sells an offer once: a lifetime access or a pass. The button reads the offer
+from your server (`GET /offers/:id`) and words itself, "Buy for 199 USDC".
+A click asks your server for a checkout link for the signed-in customer
+(`POST /offers/:id/checkout`) and goes to Mesub's checkout page. Pass
+`onCheckout={(url) => ...}` to open it your way. An offer no longer sold shows
+"No longer sold". `useBuy(offerId)` gives the same states for a button of your
+own.
+
+To show what the customer bought, turn on `purchases` in the provider:
+
+```tsx
+<MesubProvider endpoint="/api/mesub" purchases>
+```
+
+`ManageButton` and `ManageSubscriptions` then list the customer's purchases
+beside their subscriptions: "Lifetime", or a pass with its end and the days
+left ("Until Jan 23, 2027, 18 days left"). Passes bought one after another
+show the end of the last. `MesubPurchases` lists them alone, `usePurchases()`
+gives the rows. They read `GET /purchases`; on a server that predates it the
+list says nothing and the rest stands.
+
+Both routes are mounted by `@mesub/node` 0.1.8. A customer is named by your
+own id or their email, never by a wallet.
+
 ## The states to know
 
 Each one has its own screen, and says whether anything moved: "Nothing was

@@ -7,6 +7,11 @@ those of Mesub-io/react-sdk.
 
 ## 0.1.6 (unreleased)
 
+- `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a
+  checkout link your server makes (Mesub-io/react-sdk#105).
+- The provider's `purchases` option lists the customer's purchases in Manage,
+  with `MesubPurchases` and `usePurchases()`; a pass says its end and the days
+  left (#104).
 - Ready for Mesub paying the network fee (Mesub-io/backend#742), so a wallet
   with no SOL can subscribe, cancel, resume and close. The review shows a
   `Network fee` row, in the plan's token, when the server's `costs` carry

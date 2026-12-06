@@ -3,10 +3,8 @@
  * key. Mesub is the fake of `@mesub/node/testing`, seeded with a plan, a
  * subscription and two offers, so every screen of the widget can be clicked
  * through. A checkout link opens a stand-in payment page here, whose Pay
- * marks the purchase paid as Mesub's checkout would.
- *
- * The routes under /api/mesub/offers and /api/mesub/purchases stand in for
- * the ones @mesub/node will mount (Mesub-io/node-sdk#198).
+ * marks the purchase paid as Mesub's checkout would. Every /api/mesub route,
+ * the offers and purchases included, is the one @mesub/node mounts.
  *
  *   pnpm playground:fake
  */
@@ -31,11 +29,17 @@ const { mesubRoutes } = await import(pathToFileURL(`${sdk}/dist/express.js`).hre
 const page = process.env.PLAYGROUND_PAGE ?? 'http://localhost:5173';
 const port = Number(process.env.PLAYGROUND_SERVER_PORT ?? 5174);
 const WALLET = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
-const PROJECT = 'Northwind';
 
 const fake = new FakeMesub({
     plans: [
-        { slug: 'pro', name: 'Pro', amount: '9990000', amount_display: '9.99', period_hours: 720 },
+        {
+            slug: 'pro',
+            name: 'Pro',
+            project_name: 'Northwind',
+            amount: '9990000',
+            amount_display: '9.99',
+            period_hours: 720,
+        },
     ],
     checkoutUrl: (purchase) => `${page}/api/fake/pay/${purchase.id}`,
 });
@@ -80,25 +84,6 @@ const display = (amount, decimals) => {
     return text === '' ? '0' : text;
 };
 
-function shownOffer(offer) {
-    return {
-        id: offer.id,
-        name: offer.name,
-        description: offer.description,
-        project_name: PROJECT,
-        logo_url: null,
-        amount: offer.amount,
-        amount_display: display(offer.amount, offer.decimals),
-        decimals: offer.decimals,
-        symbol: offer.token,
-        token: null,
-        amount_usd: offer.amount_usd,
-        access_kind: offer.access_kind,
-        access_days: offer.access_days,
-        available: offer.status === 'active',
-    };
-}
-
 const app = express();
 
 app.get('/api/me', (req, res) => res.json({ user: userOf(req) }));
@@ -118,61 +103,6 @@ app.post('/api/logout', (req, res) => {
 // The merchant's own listing: which offers the page shows a button for.
 app.get('/api/offers', (req, res) => res.json({ offers: [lifetime.id, pass.id], fake: true }));
 
-// Stand-ins for the routes @mesub/node will mount (node-sdk#198).
-app.get('/api/mesub/offers/:id', async (req, res) => {
-    try {
-        res.json(shownOffer(await mesub.offers.retrieve(req.params.id)));
-    } catch {
-        res.status(404).json({ error: { code: 'offer_not_found', message: 'No such offer.' } });
-    }
-});
-app.post('/api/mesub/offers/:id/checkout', async (req, res) => {
-    const user = userOf(req);
-    if (!user)
-        return res
-            .status(401)
-            .json({ error: { code: 'unauthenticated', message: 'Sign in first.' } });
-    try {
-        const { url } = await mesub.offers.checkout(req.params.id, {
-            external_id: user.id,
-            ...(user.email && { email: user.email }),
-            success_url: `${page}/?bought=${encodeURIComponent(req.params.id)}`,
-            cancel_url: `${page}/`,
-        });
-        res.status(201).json({ url });
-    } catch (error) {
-        res.status(error.status ?? 500).json({
-            error: { code: error.apiCode ?? 'unexpected', message: error.message },
-        });
-    }
-});
-app.get('/api/mesub/purchases', async (req, res) => {
-    const user = userOf(req);
-    if (!user)
-        return res
-            .status(401)
-            .json({ error: { code: 'unauthenticated', message: 'Sign in first.' } });
-    const offers = new Map((await mesub.offers.list()).offers.map((offer) => [offer.id, offer]));
-    const purchases = fake.purchases
-        .filter((each) => each.status === 'paid' && each.external_id === user.id)
-        .sort((a, b) => Date.parse(b.paid_at) - Date.parse(a.paid_at))
-        .map((each) => ({
-            id: each.id,
-            offer: { id: each.offer_id, name: offers.get(each.offer_id)?.name ?? 'Offer' },
-            project_name: PROJECT,
-            logo_url: null,
-            amount: each.amount,
-            amount_display: display(each.amount, each.decimals),
-            decimals: each.decimals,
-            symbol: offers.get(each.offer_id)?.token ?? null,
-            access_kind: each.access_kind,
-            access_until: each.access_until,
-            paid_at: each.paid_at,
-            tx_id: each.tx_id,
-        }));
-    res.json({ purchases, has_more: false });
-});
-
 app.use(
     '/api/mesub',
     mesubRoutes({
@@ -182,6 +112,8 @@ app.use(
             return user ? { external_id: user.id } : null;
         },
         email: (req) => userOf(req)?.email,
+        successUrl: (req) => `${page}/?bought=${encodeURIComponent(req.path.split('/')[2])}`,
+        cancelUrl: `${page}/`,
     }),
 );
 

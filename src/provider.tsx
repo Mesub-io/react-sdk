@@ -27,6 +27,9 @@ export interface MesubProviderProps {
     manageUrl?: string | null | undefined;
     // On a phone with no wallet, the page the wallet app reopens: the current one by default.
     openInWalletUrl?: string | undefined;
+    // Lists what the customer bought once beside their subscriptions. Needs a @mesub/node that
+    // mounts GET /purchases; off by default.
+    purchases?: boolean | undefined;
     children?: ReactNode;
 }
 
@@ -48,6 +51,7 @@ export function MesubProvider({
     theme,
     manageUrl,
     openInWalletUrl,
+    purchases = false,
     children,
 }: MesubProviderProps) {
     const api = useMemo(() => createApi({ endpoint, fetch }), [endpoint, fetch]);
@@ -120,6 +124,7 @@ export function MesubProvider({
             theme,
             manageUrl,
             openInWalletUrl,
+            purchases,
             plan,
             revision,
             subscribe,
@@ -132,6 +137,7 @@ export function MesubProvider({
             theme,
             manageUrl,
             openInWalletUrl,
+            purchases,
             plan,
             revision,
             subscribe,

@@ -2780,3 +2780,11 @@
   padding: 20px;
   border-radius: calc(var(--_radius-lg) + 4px);
 }
+/* a purchase in the subscription window: its name, then how long it gives access */
+[data-mesub-bought-name] {
+  display: grid;
+  min-inline-size: 0;
+}
+[data-mesub-bought-name] small {
+  white-space: normal;
+}

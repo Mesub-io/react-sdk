@@ -30,6 +30,8 @@ export interface MesubInternal {
     manageUrl: string | null | undefined;
     // The page a phone without a wallet reopens in its wallet app; undefined for the current one.
     openInWalletUrl: string | undefined;
+    // Lists the customer's purchases beside their subscriptions (the server's @mesub/node mounts them).
+    purchases: boolean;
     // One read per slug, shared: a failed one is asked again next time.
     plan(slug: string): Promise<MesubPlan>;
     // Bumped when a subscription was made or changed: the lists read again.

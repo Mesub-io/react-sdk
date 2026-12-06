@@ -1,0 +1,169 @@
+import {
+    forwardRef,
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type ButtonHTMLAttributes,
+    type MouseEvent,
+} from 'react';
+import { signedOut } from './api';
+import { useMesubInternal } from './context';
+import { MesubClientError } from './errors';
+import { grouped } from './format';
+import type { MesubOffer } from './types';
+
+/** Where a buy stands: `opening` is the link being made, then the page leaves for the checkout. */
+export type BuyState = 'idle' | 'opening' | 'signed-out' | 'error';
+
+/** What `useBuy()` returns. */
+export interface UseBuyResult {
+    state: BuyState;
+    // The offer as the server shows it, once read; null while unread or unreadable.
+    offer: MesubOffer | null;
+    // What went wrong, in words to show; null otherwise.
+    error: string | null;
+    // Asks the server for a checkout link and sends the browser to it.
+    buy(): Promise<void>;
+}
+
+export interface UseBuyOptions {
+    // Called with the link instead of leaving the page: to open it elsewhere.
+    onCheckout?: ((url: string) => void) | undefined;
+}
+
+/** "49 USDC", from the offer's own display amount. */
+export function offerPrice(offer: Pick<MesubOffer, 'amount_display' | 'symbol'>): string {
+    return `${grouped(offer.amount_display)}${offer.symbol ? ` ${offer.symbol}` : ''}`;
+}
+
+/** "Lifetime access" or "30 days of access". */
+export function offerTerm(offer: Pick<MesubOffer, 'access_kind' | 'access_days'>): string {
+    if (offer.access_kind === 'lifetime') return 'Lifetime access';
+    const days = offer.access_days ?? 0;
+    return `${days} ${days === 1 ? 'day' : 'days'} of access`;
+}
+
+function refusal(error: unknown): string {
+    if (!(error instanceof MesubClientError)) return 'Something went wrong.';
+    if (error.status === null) return 'The server did not answer. Try again.';
+    if (error.code === 'offer_not_found' || error.status === 404) return 'This offer is not sold.';
+    return error.message;
+}
+
+/** The buy flow, for a button of your own: `buy()` sends the customer to the checkout page. */
+export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResult {
+    const { api } = useMesubInternal();
+    const [state, setState] = useState<BuyState>('idle');
+    const [offer, setOffer] = useState<MesubOffer | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const latest = useRef(options);
+    latest.current = options;
+    const alive = useRef(true);
+
+    useEffect(() => {
+        alive.current = true;
+        let live = true;
+        setOffer(null);
+        api.offer(offerId).then(
+            (read) => live && setOffer(read),
+            () => undefined,
+        );
+        return () => {
+            live = false;
+            alive.current = false;
+        };
+    }, [api, offerId]);
+
+    const buy = useCallback(async () => {
+        setState('opening');
+        setError(null);
+        try {
+            const { url } = await api.checkout(offerId);
+            if (latest.current.onCheckout) {
+                latest.current.onCheckout(url);
+                if (alive.current) setState('idle');
+            } else {
+                // Stays `opening` while the browser leaves.
+                window.location.assign(url);
+            }
+        } catch (failure) {
+            if (!alive.current) return;
+            if (signedOut(failure)) {
+                setState('signed-out');
+                setError('Sign in on this site to buy.');
+            } else {
+                setState('error');
+                setError(refusal(failure));
+            }
+        }
+    }, [api, offerId]);
+
+    return { state, offer, error, buy };
+}
+
+export interface BuyButtonProps extends UseBuyOptions, ButtonHTMLAttributes<HTMLButtonElement> {
+    // The offer's id, as the Mesub dashboard shows it.
+    offer: string;
+}
+
+/**
+ * Buys an offer once: the merchant's server makes a checkout link for the
+ * signed-in customer, and the browser goes to Mesub's checkout page. Holds no
+ * key and never talks to Mesub.
+ */
+export const BuyButton = forwardRef<HTMLButtonElement, BuyButtonProps>(function BuyButton(
+    { offer: offerId, onCheckout, children, onClick, disabled, type, ...rest },
+    ref,
+) {
+    const { theme } = useMesubInternal();
+    const { state, offer, error, buy } = useBuy(offerId, { onCheckout });
+    const busy = state === 'opening';
+    const unsold = offer?.available === false;
+
+    function click(event: MouseEvent<HTMLButtonElement>) {
+        if (busy) return;
+        onClick?.(event);
+        if (!event.defaultPrevented) void buy();
+    }
+
+    const label = busy
+        ? 'Opening checkout'
+        : unsold
+          ? 'No longer sold'
+          : (children ?? (offer ? `Buy for ${offerPrice(offer)}` : 'Buy'));
+
+    return (
+        <>
+            <button
+                {...rest}
+                ref={ref}
+                type={type ?? 'button'}
+                disabled={Boolean(disabled) || unsold}
+                aria-busy={busy || undefined}
+                aria-disabled={busy || undefined}
+                onClick={click}
+                data-mesub-subscribe=""
+                data-mesub-buy=""
+                data-mesub-state={busy ? 'signing' : 'idle'}
+                data-mesub-theme={theme}
+            >
+                {label}
+            </button>
+            {error ? (
+                <span
+                    role="alert"
+                    data-mesub-receipt=""
+                    data-mesub-buy-error=""
+                    data-mesub-theme={theme}
+                >
+                    {error}
+                </span>
+            ) : offer && !unsold ? (
+                <span data-mesub-receipt="" data-mesub-theme={theme}>
+                    {offerTerm(offer)}
+                </span>
+            ) : null}
+        </>
+    );
+});

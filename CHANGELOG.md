@@ -7,6 +7,23 @@ those of Mesub-io/react-sdk.
 
 ## 0.1.6 (unreleased)
 
+- `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a
+  checkout link your server makes (Mesub-io/react-sdk#105). Needs
+  `@mesub/node` 0.1.8, which mounts the offer, checkout and purchase routes.
+- `BuyButton` and `useBuy().buy()` open the checkout in a new tab, your page
+  staying open behind it; when the browser blocks the tab, this one goes to the
+  checkout instead. `target="same-tab"` always leaves the page, and
+  `onCheckout` still takes the link and opens nothing (#115).
+- An offer that cannot be bought now, stopped or past the paid purchases the
+  project's tier allows (`available: false`), shows "Not available" on a
+  disabled button, styled as such (#110, #112).
+- A refused checkout is said in the buyer's words, not the API's: already
+  bought for life (`offer_already_paid`, `lifetime_already_held`), no longer
+  sold (`offer_archived`, `offer_stopped`), or not for sale right now
+  (`purchase_cap_reached`) (#108).
+- The provider's `purchases` option lists the customer's purchases in Manage,
+  with `MesubPurchases` and `usePurchases()`; a pass says its end and the days
+  left (#104).
 - Ready for Mesub paying the network fee (Mesub-io/backend#742), so a wallet
   with no SOL can subscribe, cancel, resume and close. The review shows a
   `Network fee` row, in the plan's token, when the server's `costs` carry

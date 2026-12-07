@@ -60,7 +60,8 @@
     "prepare": "husky || true",
     "prepublishOnly": "pnpm build && pnpm check:exports",
     "playground": "vite --config playground/vite.config.ts",
-    "playground:server": "node --env-file=playground/.env.local playground/server.mjs"
+    "playground:server": "node --env-file=playground/.env.local playground/server.mjs",
+    "playground:fake": "node playground/fake-server.mjs"
   },
   "dependencies": {
     "@solana/kit": "^8.4.0",

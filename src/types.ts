@@ -264,3 +264,52 @@ export interface MesubSubscriptionList {
 
 /** What a subscription allows now. */
 export type MesubAction = 'cancel' | 'resume' | 'close';
+
+/** `lifetime` never ends; `pass` lasts `access_days` from the payment. */
+export type MesubAccessKind = 'lifetime' | 'pass';
+
+/** Something sold once, as the merchant's server shows it before checkout. Public, as a plan is. */
+export interface MesubOffer {
+    id: string;
+    name: string;
+    description: string | null;
+    project_name: string;
+    // The offer's own logo, else the project's; null with neither.
+    logo_url: string | null;
+    // Base units, a string: a u64 does not survive JSON's float.
+    amount: string;
+    amount_display: string;
+    decimals: number;
+    symbol: string | null;
+    token?: MesubToken | null | undefined;
+    amount_usd?: string | null | undefined;
+    access_kind: MesubAccessKind;
+    // A pass's length; null on a lifetime.
+    access_days: number | null;
+    // False when the offer cannot be bought now: stopped, or its project took
+    // the paid purchases its tier allows.
+    available: boolean;
+}
+
+/** One paid purchase of the signed-in customer. */
+export interface MesubPurchase {
+    id: string;
+    offer: { id: string; name: string };
+    project_name: string;
+    logo_url: string | null;
+    amount: string;
+    amount_display: string;
+    decimals: number;
+    symbol: string | null;
+    access_kind: MesubAccessKind;
+    // On a pass, when its access ends; null for a lifetime.
+    access_until: string | null;
+    paid_at: string;
+    // The transaction that paid it.
+    tx_id: string | null;
+}
+
+export interface MesubPurchaseList {
+    purchases: MesubPurchase[];
+    has_more: boolean;
+}

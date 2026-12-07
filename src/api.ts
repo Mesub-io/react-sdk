@@ -2,7 +2,10 @@ import { MesubClientError } from './errors';
 import type {
     MesubAction,
     MesubPayment,
+    MesubOffer,
     MesubPlan,
+    MesubPurchase,
+    MesubPurchaseList,
     MesubSubscription,
     MesubSubscriptionDetail,
     MesubSubscriptionList,
@@ -50,6 +53,12 @@ export interface MesubApi {
     submitSigned(action: MesubAction, id: string, transaction: string): Promise<Settled>;
     // Pays a late payment now (Mesub-io/backend#354): nothing to sign, the outcome comes with the pull.
     payNow(id: string): Promise<MesubSubscription>;
+    // An offer sold once, public as a plan is.
+    offer(id: string): Promise<MesubOffer>;
+    // A checkout link for the signed-in customer: the page to send them to.
+    checkout(offer: string): Promise<{ url: string }>;
+    // The signed-in customer's paid purchases, newest first.
+    purchases(): Promise<MesubPurchaseList>;
 }
 
 /**
@@ -262,6 +271,38 @@ export function createApi(options: ApiOptions): MesubApi {
                 { signature },
                 CHAIN_TIMEOUT_MS,
             )) as unknown as Settled,
+        offer: async (id) =>
+            (await request(
+                'GET',
+                `/offers/${encodeURIComponent(id)}`,
+                undefined,
+                REQUEST_TIMEOUT_MS,
+            )) as unknown as MesubOffer,
+        checkout: async (offer) => {
+            const answer = await request(
+                'POST',
+                `/offers/${encodeURIComponent(offer)}/checkout`,
+                {},
+                REQUEST_TIMEOUT_MS,
+            );
+            if (typeof answer.url !== 'string' || !/^https?:\/\//.test(answer.url)) {
+                throw new MesubClientError(
+                    'The server answered no checkout link.',
+                    200,
+                    'bad_response',
+                );
+            }
+            return { url: answer.url };
+        },
+        purchases: async () => {
+            const answer = await request('GET', '/purchases', undefined, REQUEST_TIMEOUT_MS);
+            return {
+                purchases: Array.isArray(answer.purchases)
+                    ? (answer.purchases as MesubPurchase[])
+                    : [],
+                has_more: answer.has_more === true,
+            };
+        },
         submitSigned: async (action, id, transaction) =>
             (await request(
                 'POST',

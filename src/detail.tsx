@@ -20,6 +20,7 @@ import {
     briefPrice,
     fit,
     shortAddress,
+    shortDay,
     shortMoment,
     tokenOf,
 } from './format';
@@ -34,6 +35,8 @@ import {
     type MesubHeldSubscription,
 } from './subscriptions';
 import { DEPOSIT } from './deposit';
+import { offerPrice } from './buy-button';
+import { purchaseAccess, usePurchases } from './purchases';
 import type { MesubAction, MesubPlan, MesubSubscriptionDetail } from './types';
 
 const ACTION: Record<Exclude<MesubAction, 'close'>, string> = {
@@ -107,11 +110,13 @@ export function SubscriptionDialog({
     // How many past payments are listed: a few, then more on request, never a list that scrolls.
     const [shown, setShown] = useState(PAST_SHOWN);
     const titleId = useId();
-    const { chain } = useMesubInternal();
+    const { chain, purchases: listsPurchases } = useMesubInternal();
     const { state, subscriptions, hasMore, error, reload, payNow, manage } = useSubscriptions();
     const row = (pickSubscription(subscriptions, slug) as MesubHeldSubscription | null) ?? null;
     const plan = usePlan(row?.plan);
     const detail = useDetail(row);
+    const bought = usePurchases(listsPurchases);
+    const purchases = listsPurchases && bought.state === 'ready' ? bought.purchases : [];
 
     let body;
     if (state === 'loading') {
@@ -364,6 +369,58 @@ export function SubscriptionDialog({
                 body: (
                     <>
                         {body}
+                        {purchases.length > 0 ? (
+                            // What they bought once: beside the subscription, closed until asked for.
+                            <details
+                                data-mesub-terms=""
+                                data-mesub-payments=""
+                                data-mesub-bought=""
+                            >
+                                <summary>Purchases</summary>
+                                <section aria-label="Purchases">
+                                    <ul>
+                                        {purchases.map((purchase) => {
+                                            const access = purchaseAccess(purchase);
+                                            return (
+                                                <li
+                                                    key={purchase.id}
+                                                    data-mesub-payment={
+                                                        access.live ? 'good' : 'bad'
+                                                    }
+                                                >
+                                                    <span>{shortDay(purchase.paid_at)}</span>
+                                                    <span>
+                                                        <span data-mesub-bought-name="">
+                                                            {purchase.offer.name}
+                                                            <small>{access.term}</small>
+                                                        </span>
+                                                    </span>
+                                                    <span
+                                                        data-mesub-fit={fit(offerPrice(purchase))}
+                                                    >
+                                                        {purchase.tx_id ? (
+                                                            <a
+                                                                href={explorerUrl(
+                                                                    purchase.tx_id,
+                                                                    chain,
+                                                                )}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                title="See the transaction"
+                                                            >
+                                                                {offerPrice(purchase)}
+                                                            </a>
+                                                        ) : (
+                                                            offerPrice(purchase)
+                                                        )}
+                                                    </span>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                </section>
+                            </details>
+                        ) : null}
                         <button type="button" data-mesub-cancel="" onClick={onClose}>
                             Done
                         </button>

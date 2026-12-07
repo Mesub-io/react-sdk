@@ -12,6 +12,7 @@ import { busyFor, signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubClientError } from './errors';
 import { briefPrice, cadence, day, moment, fit, shortAddress } from './format';
+import { MesubPurchases } from './purchases';
 import { TokenLogo } from './screens';
 import type { MesubAction, MesubPlan, MesubSubscription } from './types';
 
@@ -414,14 +415,16 @@ export function PayNow({ pay }: { pay(): Promise<PayNowResult> }) {
 export interface ManageSubscriptionsProps extends HTMLAttributes<HTMLDivElement> {
     // Called when one was cancelled, resumed or closed.
     onChanged?: ((subscription: MesubSubscription) => void) | undefined;
+    // Lists what the customer bought once under them. The provider's `purchases` by default.
+    purchases?: boolean | undefined;
 }
 
 /**
  * The signed-in customer's subscriptions, each with its status, its next date
  * and the one thing it allows now. Styled by its data-mesub-* attributes.
  */
-export function ManageSubscriptions({ onChanged, ...rest }: ManageSubscriptionsProps) {
-    const { theme } = useMesubInternal();
+export function ManageSubscriptions({ onChanged, purchases, ...rest }: ManageSubscriptionsProps) {
+    const { theme, purchases: listsPurchases } = useMesubInternal();
     const { state, subscriptions, hasMore, error, reload, payNow, manage } = useSubscriptions();
     const plans = usePlans(subscriptions.flatMap((row) => (row.plan ? [row.plan] : [])));
     const [retrying, setRetrying] = useState(false);
@@ -558,6 +561,7 @@ export function ManageSubscriptions({ onChanged, ...rest }: ManageSubscriptionsP
             {state === 'ready' && hasMore ? (
                 <p data-mesub-subscription-note="">{MORE_NOT_LISTED}</p>
             ) : null}
+            {(purchases ?? listsPurchases) ? <MesubPurchases aria-label="Your purchases" /> : null}
         </div>
     );
 }

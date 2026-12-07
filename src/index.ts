@@ -22,11 +22,30 @@ export {
     type PayNowResult,
     type UseSubscriptionsResult,
 } from './subscriptions';
+export {
+    BuyButton,
+    useBuy,
+    type BuyButtonProps,
+    type BuyState,
+    type BuyTarget,
+    type UseBuyOptions,
+    type UseBuyResult,
+} from './buy-button';
+export {
+    MesubPurchases,
+    usePurchases,
+    type MesubPurchasesProps,
+    type UsePurchasesResult,
+} from './purchases';
 export type { SolanaChain } from './wallet';
 export type {
+    MesubAccessKind,
     MesubAction,
     MesubBlockedReason,
+    MesubOffer,
     MesubPlan,
+    MesubPurchase,
+    MesubPurchaseList,
     MesubStopReason,
     MesubSubscription,
     MesubSubscriptionStatus,

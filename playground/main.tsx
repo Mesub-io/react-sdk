@@ -1,7 +1,14 @@
 import { StrictMode, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { ManageButton, MesubProvider, SubscribeButton, type MesubSubscription } from '@mesub/react';
+import {
+    BuyButton,
+    ManageButton,
+    ManageSubscriptions,
+    MesubProvider,
+    SubscribeButton,
+    type MesubSubscription,
+} from '@mesub/react';
 
 import '@mesub/react/styles.css';
 import './style.css';
@@ -65,7 +72,11 @@ function Page() {
                 onLogout={() => ask('/api/logout', {})}
             />
 
+            <Bought />
+
             <Subscribe />
+
+            <BuyOnce />
 
             <section className="card">
                 <h2>My subscriptions</h2>
@@ -74,6 +85,15 @@ function Page() {
                     how it stands, its payments, and Cancel, Resume or Close.
                 </p>
                 <ManageButton plan={PLAN} />
+            </section>
+
+            <section className="card">
+                <h2>Everything I hold</h2>
+                <p>
+                    <code>&lt;ManageSubscriptions /&gt;</code>: the customer's subscriptions, then
+                    what they bought once, with <code>purchases</code> on the provider.
+                </p>
+                <ManageSubscriptions />
             </section>
 
             <CallServer />
@@ -139,6 +159,50 @@ function Login({
             <p className="hint" style={{ marginTop: 12 }}>
                 Signed out, the widget's routes answer 401: it says so, and offers nothing to sign.
             </p>
+        </section>
+    );
+}
+
+/** Back from a checkout's success_url: says what was bought. */
+function Bought() {
+    const offer = new URLSearchParams(window.location.search).get('bought');
+    if (!offer) return null;
+    return (
+        <p className="alert ok" role="status">
+            Back from the checkout: <code>{offer}</code> is paid. It shows under Everything I hold.
+        </p>
+    );
+}
+
+/** The merchant's offers sold once, a BuyButton each. */
+function BuyOnce() {
+    const [offers, setOffers] = useState<string[] | null>(null);
+
+    useEffect(() => {
+        fetch('/api/offers')
+            .then((response) => (response.ok ? response.json() : { offers: [] }))
+            .then((answer: { offers?: string[] }) => setOffers(answer.offers ?? []))
+            .catch(() => setOffers([]));
+    }, []);
+
+    return (
+        <section className="card">
+            <h2>Buy once</h2>
+            <p>
+                <code>&lt;BuyButton offer /&gt;</code>: the server makes a checkout link for the
+                signed-in customer, and the page goes to it.
+            </p>
+            {offers === null ? null : offers.length === 0 ? (
+                <p className="hint">No offer listed: run pnpm playground:fake to try it.</p>
+            ) : (
+                <div className="actions" style={{ marginTop: 12 }}>
+                    {offers.map((offer) => (
+                        <div key={offer} className="buy">
+                            <BuyButton offer={offer} />
+                        </div>
+                    ))}
+                </div>
+            )}
         </section>
     );
 }
@@ -232,7 +296,7 @@ function CallServer() {
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
-        <MesubProvider endpoint="/api/mesub" chain={chain}>
+        <MesubProvider endpoint="/api/mesub" chain={chain} purchases>
             <Page />
         </MesubProvider>
     </StrictMode>,

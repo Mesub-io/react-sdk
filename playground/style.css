@@ -199,3 +199,15 @@ button:not([data-mesub-dialog] *, [data-mesub-subscriptions] *, [data-mesub-subs
 a {
     color: var(--accent);
 }
+
+.alert.ok {
+    background: #e7f4ec;
+    border-color: #1f8a55;
+    color: #145c39;
+}
+
+.buy {
+    display: grid;
+    gap: 6px;
+    justify-items: start;
+}

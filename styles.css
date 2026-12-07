@@ -501,6 +501,12 @@
 [data-mesub-subscribe]:is([data-mesub-state="signing"], [data-mesub-state="confirming"]) {
   cursor: progress;
 }
+/* a sold-out or stopped offer: the submit button's disabled look */
+[data-mesub-buy]:disabled:not([aria-busy="true"]) {
+  background: var(--_sunk);
+  color: var(--_muted);
+  cursor: not-allowed;
+}
 [data-mesub-subscribe][data-mesub-state="subscribed"] {
   border-color: color-mix(in srgb, var(--_success) 32%, transparent);
   background: color-mix(in srgb, var(--_success) 10%, var(--_bg));
@@ -2779,4 +2785,12 @@
   gap: 14px;
   padding: 20px;
   border-radius: calc(var(--_radius-lg) + 4px);
+}
+/* a purchase in the subscription window: its name, then how long it gives access */
+[data-mesub-bought-name] {
+  display: grid;
+  min-inline-size: 0;
+}
+[data-mesub-bought-name] small {
+  white-space: normal;
 }

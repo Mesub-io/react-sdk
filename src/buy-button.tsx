@@ -13,7 +13,10 @@ import { MesubClientError } from './errors';
 import { grouped } from './format';
 import type { MesubOffer } from './types';
 
-/** Where a buy stands: `opening` is the link being made, then the page leaves for the checkout. */
+/**
+ * Where a buy stands: `opening` is the link being made. Back to `idle` once the
+ * checkout shows in a new tab; stays `opening` while the page leaves for it.
+ */
 export type BuyState = 'idle' | 'opening' | 'signed-out' | 'error';
 
 /** What `useBuy()` returns. */
@@ -23,13 +26,22 @@ export interface UseBuyResult {
     offer: MesubOffer | null;
     // What went wrong, in words to show; null otherwise.
     error: string | null;
-    // Asks the server for a checkout link and sends the browser to it.
+    // Asks the server for a checkout link and opens it, in a new tab by default.
     buy(): Promise<void>;
 }
 
+/** Where the checkout opens: `new-tab` keeps your page open behind it. */
+export type BuyTarget = 'new-tab' | 'same-tab';
+
 export interface UseBuyOptions {
-    // Called with the link instead of leaving the page: to open it elsewhere.
+    // Called with the link instead of opening it: no tab is opened, the link is yours.
     onCheckout?: ((url: string) => void) | undefined;
+    /**
+     * `new-tab` (the default) opens the checkout in a new tab, and falls back to
+     * this one when the browser blocks it (a popup blocker, an in-app wallet
+     * browser). `same-tab` leaves your page for the checkout.
+     */
+    target?: BuyTarget | undefined;
 }
 
 /** "49 USDC", from the offer's own display amount. */
@@ -62,7 +74,23 @@ function refusal(error: unknown): string {
     return error.message;
 }
 
-/** The buy flow, for a button of your own: `buy()` sends the customer to the checkout page. */
+// A blank tab, opened while the click still counts as a gesture: browsers block a
+// tab opened after an await. Null when blocked.
+function blankTab(): Window | null {
+    try {
+        const tab = window.open('', '_blank');
+        if (tab) tab.opener = null;
+        return tab;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The buy flow, for a button of your own: `buy()` opens the checkout page, in a
+ * new tab by default. Call it straight from a click handler, so the browser
+ * lets the tab open.
+ */
 export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResult {
     const { api } = useMesubInternal();
     const [state, setState] = useState<BuyState>('idle');
@@ -89,16 +117,23 @@ export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResu
     const buy = useCallback(async () => {
         setState('opening');
         setError(null);
+        const { onCheckout, target = 'new-tab' } = latest.current;
+        const tab = !onCheckout && target === 'new-tab' ? blankTab() : null;
         try {
             const { url } = await api.checkout(offerId);
-            if (latest.current.onCheckout) {
-                latest.current.onCheckout(url);
+            if (onCheckout) {
+                onCheckout(url);
+                if (alive.current) setState('idle');
+            } else if (tab) {
+                // A tab the customer closed meanwhile is left closed.
+                if (!tab.closed) tab.location.href = url;
                 if (alive.current) setState('idle');
             } else {
-                // Stays `opening` while the browser leaves.
+                // Same tab, or the new one was blocked: stays `opening` while the browser leaves.
                 window.location.assign(url);
             }
         } catch (failure) {
+            tab?.close();
             if (!alive.current) return;
             if (signedOut(failure)) {
                 setState('signed-out');
@@ -120,15 +155,17 @@ export interface BuyButtonProps extends UseBuyOptions, ButtonHTMLAttributes<HTML
 
 /**
  * Buys an offer once: the merchant's server makes a checkout link for the
- * signed-in customer, and the browser goes to Mesub's checkout page. Holds no
- * key and never talks to Mesub.
+ * signed-in customer, and Mesub's checkout page opens in a new tab, your page
+ * staying open behind it. When the browser blocks the tab, this tab goes to the
+ * checkout instead. `target="same-tab"` always leaves your page; `onCheckout`
+ * takes the link and opens nothing. Holds no key and never talks to Mesub.
  */
 export const BuyButton = forwardRef<HTMLButtonElement, BuyButtonProps>(function BuyButton(
-    { offer: offerId, onCheckout, children, onClick, disabled, type, ...rest },
+    { offer: offerId, onCheckout, target, children, onClick, disabled, type, ...rest },
     ref,
 ) {
     const { theme } = useMesubInternal();
-    const { state, offer, error, buy } = useBuy(offerId, { onCheckout });
+    const { state, offer, error, buy } = useBuy(offerId, { onCheckout, target });
     const busy = state === 'opening';
     // A stopped offer, or one whose merchant took the paid purchases their tier
     // allows (Mesub-io/backend#853): the buyer cannot tell, and need not.

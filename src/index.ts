@@ -27,6 +27,7 @@ export {
     useBuy,
     type BuyButtonProps,
     type BuyState,
+    type BuyTarget,
     type UseBuyOptions,
     type UseBuyResult,
 } from './buy-button';

@@ -5,6 +5,7 @@ import {
     ManageSubscriptions,
     MesubProvider,
     MesubPurchases,
+    type BuyTarget,
     type MesubOffer,
     type MesubPurchase,
 } from '../src';
@@ -70,17 +71,54 @@ function purchase(overrides: Partial<MesubPurchase> = {}): MesubPurchase {
 
 const URL_OUT = 'https://mesub.io/pay/tok_1';
 
-function buy(handlers: Record<string, Handler>, onCheckout?: (url: string) => void) {
+function buy(
+    handlers: Record<string, Handler>,
+    onCheckout?: (url: string) => void,
+    target?: BuyTarget,
+) {
     const fetch = server({ 'GET /offers/offer_1': () => json(200, lifetime), ...handlers });
     render(
         <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
-            <BuyButton offer="offer_1" onCheckout={onCheckout} />
+            <BuyButton offer="offer_1" onCheckout={onCheckout} target={target} />
         </MesubProvider>,
     );
     return fetch;
 }
 
+// A tab window.open hands back, or null for a blocked one.
+function opens(tab: { location: { href: string }; opener: unknown; closed: boolean } | null) {
+    const close = vi.fn(() => {
+        if (tab) tab.closed = true;
+    });
+    const open = vi.fn(() => (tab ? Object.assign(tab, { close }) : null));
+    vi.stubGlobal('open', open);
+    return { open, close };
+}
+
+function blankTab() {
+    return { location: { href: 'about:blank' }, opener: window as unknown, closed: false };
+}
+
+// window.location.assign, watched, for the duration of `run`.
+async function assigning(run: (assign: ReturnType<typeof vi.fn>) => Promise<void>) {
+    const assign = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...location, assign },
+    });
+    try {
+        await run(assign);
+    } finally {
+        Object.defineProperty(window, 'location', { configurable: true, value: location });
+    }
+}
+
 describe('BuyButton', () => {
+    // No test opens a real tab; each may hand back its own.
+    beforeEach(() => opens(null));
+    afterEach(() => vi.unstubAllGlobals());
+
     it('shows the price and the access once the offer is read', async () => {
         buy({});
 
@@ -116,14 +154,32 @@ describe('BuyButton', () => {
         ).toBe(false);
     });
 
-    it('leaves for the checkout page without onCheckout', async () => {
-        const assign = vi.fn();
-        const location = window.location;
-        Object.defineProperty(window, 'location', {
-            configurable: true,
-            value: { ...location, assign },
+    it('opens the checkout in a new tab, cut from this page, and stays usable', async () => {
+        const tab = blankTab();
+        const { open, close } = opens(tab);
+        await assigning(async (assign) => {
+            buy({ 'POST /offers/offer_1/checkout': () => json(201, { url: URL_OUT }) });
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+            expect(open).toHaveBeenCalledWith('', '_blank');
+            expect(tab.opener).toBeNull();
+            await waitFor(() => expect(tab.location.href).toBe(URL_OUT));
+            expect(assign).not.toHaveBeenCalled();
+            expect(close).not.toHaveBeenCalled();
+            expect(
+                (
+                    (await screen.findByRole('button', {
+                        name: 'Buy for 199 USDC',
+                    })) as HTMLButtonElement
+                ).getAttribute('aria-busy'),
+            ).toBeNull();
         });
-        try {
+    });
+
+    it('leaves for the checkout in this tab when the new one is blocked', async () => {
+        opens(null);
+        await assigning(async (assign) => {
             buy({ 'POST /offers/offer_1/checkout': () => json(201, { url: URL_OUT }) });
 
             fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
@@ -132,9 +188,55 @@ describe('BuyButton', () => {
             expect(
                 screen.getByRole('button', { name: 'Opening checkout' }).getAttribute('aria-busy'),
             ).toBe('true');
-        } finally {
-            Object.defineProperty(window, 'location', { configurable: true, value: location });
-        }
+        });
+    });
+
+    it('closes the new tab when no link comes, and says why', async () => {
+        const tab = blankTab();
+        const { open, close } = opens(tab);
+        buy({
+            'POST /offers/offer_1/checkout': () =>
+                refusal(409, 'offer_stopped', 'This offer is stopped.'),
+        });
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+        expect((await screen.findByRole('alert')).textContent).toContain(
+            'This offer is no longer sold.',
+        );
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(tab.location.href).toBe('about:blank');
+    });
+
+    it('opens no tab with onCheckout', async () => {
+        const { open } = opens(blankTab());
+        const onCheckout = vi.fn();
+        buy({ 'POST /offers/offer_1/checkout': () => json(201, { url: URL_OUT }) }, onCheckout);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+        await waitFor(() => expect(onCheckout).toHaveBeenCalledWith(URL_OUT));
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it('leaves this page for the checkout with target="same-tab"', async () => {
+        const { open } = opens(blankTab());
+        await assigning(async (assign) => {
+            buy(
+                { 'POST /offers/offer_1/checkout': () => json(201, { url: URL_OUT }) },
+                undefined,
+                'same-tab',
+            );
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+            await waitFor(() => expect(assign).toHaveBeenCalledWith(URL_OUT));
+            expect(open).not.toHaveBeenCalled();
+            expect(
+                screen.getByRole('button', { name: 'Opening checkout' }).getAttribute('aria-busy'),
+            ).toBe('true');
+        });
     });
 
     it('asks once while a link is being made', async () => {

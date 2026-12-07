@@ -274,6 +274,7 @@ export interface MesubOffer {
     name: string;
     description: string | null;
     project_name: string;
+    // The offer's own logo, else the project's; null with neither.
     logo_url: string | null;
     // Base units, a string: a u64 does not survive JSON's float.
     amount: string;

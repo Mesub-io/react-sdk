@@ -278,13 +278,15 @@ import { BuyButton } from '@mesub/react';
 <BuyButton offer="<offer id>" />;
 ```
 
-Sells an offer once: a lifetime access or a pass. The button reads the offer
+From 0.1.6. Sells an offer once: a lifetime access or a pass. The button reads the offer
 from your server (`GET /offers/:id`) and words itself, "Buy for 199 USDC".
 A click asks your server for a checkout link for the signed-in customer
 (`POST /offers/:id/checkout`) and goes to Mesub's checkout page. Pass
 `onCheckout={(url) => ...}` to open it your way. An offer that cannot be
 bought now, stopped or past the paid purchases your tier allows, shows "Not
-available". `useBuy(offerId)` gives the same states for a button of your own.
+available", disabled. A refused click says why under the button, in words for
+the buyer: already bought for life, no longer sold, or not for sale right now.
+`useBuy(offerId)` gives the same states for a button of your own.
 
 To show what the customer bought, turn on `purchases` in the provider:
 
@@ -299,7 +301,7 @@ show the end of the last. `MesubPurchases` lists them alone, `usePurchases()`
 gives the rows. They read `GET /purchases`; on a server that predates it the
 list says nothing and the rest stands.
 
-Both routes are mounted by `@mesub/node` 0.1.8. A customer is named by your
+These routes are mounted by `@mesub/node` 0.1.8. A customer is named by your
 own id or their email, never by a wallet.
 
 ## The states to know

@@ -162,16 +162,35 @@ describe('BuyButton', () => {
         );
     });
 
-    it("says the server's refusal, a lifetime already paid", async () => {
+    it.each([
+        ['offer_already_paid', 'You already have lifetime access. There is nothing to buy.'],
+        ['lifetime_already_held', 'You already have lifetime access. There is nothing to buy.'],
+        ['offer_archived', 'This offer is no longer sold.'],
+        ['offer_stopped', 'This offer is no longer sold.'],
+        ['purchase_cap_reached', 'This offer cannot be bought right now.'],
+    ])("says %s in the buyer's words, not the API's", async (code, words) => {
         buy({
             'POST /offers/offer_1/checkout': () =>
-                refusal(409, 'offer_already_paid', 'You already own this for life.'),
+                refusal(409, code, 'This customer holds lifetime access to what this pass grants.'),
+        });
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+        const alert = await screen.findByRole('alert');
+        expect(alert.textContent).toContain(words);
+        expect(alert.textContent).not.toContain('This customer');
+    });
+
+    it("says the merchant server's own refusal", async () => {
+        buy({
+            'POST /offers/offer_1/checkout': () =>
+                refusal(403, 'not_allowed', 'Only members can buy this.'),
         });
 
         fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
 
         expect((await screen.findByRole('alert')).textContent).toContain(
-            'You already own this for life.',
+            'Only members can buy this.',
         );
     });
 

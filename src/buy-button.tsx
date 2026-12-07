@@ -47,6 +47,17 @@ export function offerTerm(offer: Pick<MesubOffer, 'access_kind' | 'access_days'>
 function refusal(error: unknown): string {
     if (!(error instanceof MesubClientError)) return 'Something went wrong.';
     if (error.status === null) return 'The server did not answer. Try again.';
+    // The API's words are for the merchant ("This customer holds..."): the buyer gets these.
+    switch (error.code) {
+        case 'lifetime_already_held':
+        case 'offer_already_paid':
+            return 'You already have lifetime access. There is nothing to buy.';
+        case 'offer_archived':
+        case 'offer_stopped':
+            return 'This offer is no longer sold.';
+        case 'purchase_cap_reached':
+            return 'This offer cannot be bought right now.';
+    }
     if (error.code === 'offer_not_found' || error.status === 404) return 'This offer is not sold.';
     return error.message;
 }

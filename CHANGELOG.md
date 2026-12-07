@@ -10,6 +10,10 @@ those of Mesub-io/react-sdk.
 - `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a
   checkout link your server makes (Mesub-io/react-sdk#105). Needs
   `@mesub/node` 0.1.8, which mounts the offer, checkout and purchase routes.
+- `BuyButton` and `useBuy().buy()` open the checkout in a new tab, your page
+  staying open behind it; when the browser blocks the tab, this one goes to the
+  checkout instead. `target="same-tab"` always leaves the page, and
+  `onCheckout` still takes the link and opens nothing (#115).
 - An offer that cannot be bought now, stopped or past the paid purchases the
   project's tier allows (`available: false`), shows "Not available" on a
   disabled button, styled as such (#110, #112).

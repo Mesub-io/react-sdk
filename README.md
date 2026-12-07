@@ -281,12 +281,17 @@ import { BuyButton } from '@mesub/react';
 From 0.1.6. Sells an offer once: a lifetime access or a pass. The button reads the offer
 from your server (`GET /offers/:id`) and words itself, "Buy for 199 USDC".
 A click asks your server for a checkout link for the signed-in customer
-(`POST /offers/:id/checkout`) and goes to Mesub's checkout page. Pass
-`onCheckout={(url) => ...}` to open it your way. An offer that cannot be
+(`POST /offers/:id/checkout`) and opens Mesub's checkout page in a new tab,
+your page staying open behind it. When the browser blocks the tab (a popup
+blocker, an in-app wallet browser), this tab goes to the checkout instead.
+`target="same-tab"` always leaves your page. Pass `onCheckout={(url) => ...}`
+to open it your way: no tab is opened then. An offer that cannot be
 bought now, stopped or past the paid purchases your tier allows, shows "Not
 available", disabled. A refused click says why under the button, in words for
 the buyer: already bought for life, no longer sold, or not for sale right now.
-`useBuy(offerId)` gives the same states for a button of your own.
+`useBuy(offerId, { target, onCheckout })` gives the same states for a button
+of your own; call its `buy()` straight from the click, or the browser blocks
+the tab.
 
 To show what the customer bought, turn on `purchases` in the provider:
 

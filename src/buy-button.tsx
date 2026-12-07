@@ -130,6 +130,8 @@ export const BuyButton = forwardRef<HTMLButtonElement, BuyButtonProps>(function 
     const { theme } = useMesubInternal();
     const { state, offer, error, buy } = useBuy(offerId, { onCheckout });
     const busy = state === 'opening';
+    // A stopped offer, or one whose merchant took the paid purchases their tier
+    // allows (Mesub-io/backend#853): the buyer cannot tell, and need not.
     const unsold = offer?.available === false;
 
     function click(event: MouseEvent<HTMLButtonElement>) {
@@ -141,7 +143,7 @@ export const BuyButton = forwardRef<HTMLButtonElement, BuyButtonProps>(function 
     const label = busy
         ? 'Opening checkout'
         : unsold
-          ? 'No longer sold'
+          ? 'Not available'
           : (children ?? (offer ? `Buy for ${offerPrice(offer)}` : 'Buy'));
 
     return (

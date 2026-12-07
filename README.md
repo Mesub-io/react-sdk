@@ -282,9 +282,9 @@ Sells an offer once: a lifetime access or a pass. The button reads the offer
 from your server (`GET /offers/:id`) and words itself, "Buy for 199 USDC".
 A click asks your server for a checkout link for the signed-in customer
 (`POST /offers/:id/checkout`) and goes to Mesub's checkout page. Pass
-`onCheckout={(url) => ...}` to open it your way. An offer no longer sold shows
-"No longer sold". `useBuy(offerId)` gives the same states for a button of your
-own.
+`onCheckout={(url) => ...}` to open it your way. An offer that cannot be
+bought now, stopped or past the paid purchases your tier allows, shows "Not
+available". `useBuy(offerId)` gives the same states for a button of your own.
 
 To show what the customer bought, turn on `purchases` in the provider:
 

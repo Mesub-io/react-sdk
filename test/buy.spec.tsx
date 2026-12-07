@@ -204,11 +204,11 @@ describe('BuyButton', () => {
         );
     });
 
-    it('says an offer no longer sold, and offers nothing to click', async () => {
+    it('says an offer cannot be bought, stopped or past its cap, and offers nothing to click', async () => {
         buy({ 'GET /offers/offer_1': () => json(200, { ...lifetime, available: false }) });
 
         expect(
-            ((await screen.findByRole('button', { name: 'No longer sold' })) as HTMLButtonElement)
+            ((await screen.findByRole('button', { name: 'Not available' })) as HTMLButtonElement)
                 .disabled,
         ).toBe(true);
     });

@@ -285,7 +285,8 @@ export interface MesubOffer {
     access_kind: MesubAccessKind;
     // A pass's length; null on a lifetime.
     access_days: number | null;
-    // False when the offer sells no more.
+    // False when the offer cannot be bought now: stopped, or its project took
+    // the paid purchases its tier allows.
     available: boolean;
 }
 

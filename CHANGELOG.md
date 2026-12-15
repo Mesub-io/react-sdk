@@ -9,7 +9,12 @@ those of Mesub-io/react-sdk.
 
 - `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a
   checkout link your server makes (Mesub-io/react-sdk#105). Needs
-  `@mesub/node` 0.1.8, which mounts the offer, checkout and purchase routes.
+  `@mesub/node` 0.2.0, which mounts the offer, checkout and purchase routes.
+- An offer or a purchase priced in a token off the vouched list shows its
+  short mint beside the amount, "Buy for 1,000 DezX…B263", as the checkout
+  names it, no longer a bare "Buy for 1,000" (#118). Reads the `mint` the
+  widget routes of `@mesub/node` 0.2.0 serve; from an older server, the
+  amount alone as before.
 - `BuyButton` and `useBuy().buy()` open the checkout in a new tab, your page
   staying open behind it; when the browser blocks the tab, this one goes to the
   checkout instead. `target="same-tab"` always leaves the page, and

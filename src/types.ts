@@ -281,6 +281,9 @@ export interface MesubOffer {
     amount_display: string;
     decimals: number;
     symbol: string | null;
+    // The token's mint, null for SOL: shown short beside the price when `symbol` is
+    // null. Absent from a server on @mesub/node before 0.2.0.
+    mint?: string | null | undefined;
     token?: MesubToken | null | undefined;
     amount_usd?: string | null | undefined;
     access_kind: MesubAccessKind;
@@ -301,6 +304,8 @@ export interface MesubPurchase {
     amount_display: string;
     decimals: number;
     symbol: string | null;
+    // The token's mint, null for SOL, as on the offer. Absent from an older server.
+    mint?: string | null | undefined;
     access_kind: MesubAccessKind;
     // On a pass, when its access ends; null for a lifetime.
     access_until: string | null;

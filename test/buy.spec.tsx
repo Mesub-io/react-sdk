@@ -25,6 +25,28 @@ import {
 } from './helpers';
 
 const DAY = 86_400_000;
+// A token off the vouched list, as an offer's `mint` names it.
+const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+// An offer priced in that token, as @mesub/node's widget route serves it: no symbol, no token.
+const offList: MesubOffer = {
+    id: 'offer_1',
+    name: 'Pro for life',
+    description: null,
+    project_name: 'Northwind',
+    logo_url: null,
+    amount: '1000000000',
+    amount_display: '1000',
+    decimals: 6,
+    symbol: null,
+    mint: BONK,
+    token: null,
+    amount_usd: null,
+    access_kind: 'lifetime',
+    access_days: null,
+    available: true,
+};
 
 const lifetime: MesubOffer = {
     id: 'offer_1',
@@ -127,6 +149,12 @@ describe('BuyButton', () => {
                 .disabled,
         ).toBe(false);
         expect(screen.getByText('Lifetime access')).toBeTruthy();
+    });
+
+    it('names a token off the list by its short mint, never a bare amount (#118)', async () => {
+        buy({ 'GET /offers/offer_1': () => json(200, offList) });
+
+        expect(await screen.findByRole('button', { name: 'Buy for 1,000 DezX…B263' })).toBeTruthy();
     });
 
     it('says Buy while the offer is unread, and stays usable', () => {
@@ -330,7 +358,27 @@ describe('BuyButton', () => {
 describe('offer words', () => {
     it('prices with the symbol, grouped', () => {
         expect(offerPrice({ amount_display: '1999', symbol: 'USDC' })).toBe('1,999 USDC');
+        expect(
+            offerPrice({
+                amount_display: '1999',
+                symbol: 'USDC',
+                mint: USDC_MINT,
+                token: { symbol: 'USDC', name: null, logo_url: null, verified: true },
+            }),
+        ).toBe('1,999 USDC');
+        expect(offerPrice({ amount_display: '0.5', symbol: 'SOL', mint: null })).toBe('0.5 SOL');
+    });
+
+    it('prices a token off the list with its short mint, as the checkout names it', () => {
+        expect(offerPrice(offList)).toBe('1,000 DezX…B263');
+        expect(offerPrice({ amount_display: '1000', symbol: null, mint: BONK })).toBe(
+            '1,000 DezX…B263',
+        );
+    });
+
+    it('prices with the amount alone only from a server that serves no mint', () => {
         expect(offerPrice({ amount_display: '5', symbol: null })).toBe('5');
+        expect(offerPrice({ amount_display: '5', symbol: null, mint: null })).toBe('5');
     });
 
     it('says the access', () => {
@@ -386,6 +434,22 @@ describe('purchases', () => {
         expect(within(row).getByRole('link', { name: '199 USDC' }).getAttribute('href')).toContain(
             '5xTx',
         );
+    });
+
+    it('names a token off the list by its short mint (#118)', async () => {
+        const fetch = server({
+            'GET /purchases': list([
+                purchase({ amount_display: '1000', symbol: null, mint: BONK }),
+            ]),
+        });
+        render(
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <MesubPurchases />
+            </MesubProvider>,
+        );
+
+        const listed = await screen.findByRole('list', { name: 'Your purchases' });
+        expect(within(listed).getByRole('link', { name: '1,000 DezX…B263' })).toBeTruthy();
     });
 
     it('says none, signed out, and a list cut short', async () => {

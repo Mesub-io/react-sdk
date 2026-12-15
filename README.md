@@ -280,6 +280,9 @@ import { BuyButton } from '@mesub/react';
 
 From 0.1.6. Sells an offer once: a lifetime access or a pass. The button reads the offer
 from your server (`GET /offers/:id`) and words itself, "Buy for 199 USDC".
+A token off the vouched list has no symbol: it is named by its short mint,
+"Buy for 1,000 DezX…B263", as the checkout names it; the purchases list does
+the same.
 A click asks your server for a checkout link for the signed-in customer
 (`POST /offers/:id/checkout`) and opens Mesub's checkout page in a new tab,
 your page staying open behind it. When the browser blocks the tab (a popup
@@ -306,7 +309,7 @@ show the end of the last. `MesubPurchases` lists them alone, `usePurchases()`
 gives the rows. They read `GET /purchases`; on a server that predates it the
 list says nothing and the rest stands.
 
-These routes are mounted by `@mesub/node` 0.1.8. A customer is named by your
+These routes are mounted by `@mesub/node` 0.2.0. A customer is named by your
 own id or their email, never by a wallet.
 
 ## The states to know

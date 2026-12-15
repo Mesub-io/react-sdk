@@ -10,7 +10,7 @@ import {
 import { signedOut } from './api';
 import { useMesubInternal } from './context';
 import { MesubClientError } from './errors';
-import { grouped } from './format';
+import { grouped, priceOf } from './format';
 import type { MesubOffer } from './types';
 
 /**
@@ -44,8 +44,19 @@ export interface UseBuyOptions {
     target?: BuyTarget | undefined;
 }
 
-/** "49 USDC", from the offer's own display amount. */
-export function offerPrice(offer: Pick<MesubOffer, 'amount_display' | 'symbol'>): string {
+type OfferPriced = Pick<MesubOffer, 'amount_display' | 'symbol' | 'mint'> &
+    Partial<Pick<MesubOffer, 'token'>>;
+
+/**
+ * "49 USDC", from the offer's own display amount; "1,000 4B7X…ZbQb" for a token
+ * off the list, which has no symbol: its short mint, as the checkout and the
+ * plans name it. A bare amount only from a server that serves no mint.
+ */
+export function offerPrice(offer: OfferPriced): string {
+    const { mint } = offer;
+    if (typeof mint === 'string' && mint !== '') {
+        return priceOf({ ...offer, mint, token: offer.token ?? null });
+    }
     return `${grouped(offer.amount_display)}${offer.symbol ? ` ${offer.symbol}` : ''}`;
 }
 

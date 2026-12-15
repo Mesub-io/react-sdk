@@ -5,7 +5,7 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
-## 0.1.6 (unreleased)
+## 0.1.6 (2026-12-15)
 
 - `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a
   checkout link your server makes (Mesub-io/react-sdk#105). Needs

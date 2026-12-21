@@ -507,6 +507,20 @@ describe('a trial in the list and in Manage', () => {
             expect(said()).not.toMatch(PROMISE);
         });
 
+        it('says the same on a parked one as its cancel window does', async () => {
+            const row = trialing({ paused: true, trial_ends_at: iso(-0.1) });
+            list([row]);
+            const item = await screen.findByRole('listitem');
+
+            expect(item.textContent).toContain(late);
+            expect(item.textContent).not.toMatch(PROMISE);
+            fireEvent.click(within(item).getByRole('button', { name: 'Cancel' }));
+            expect(said()).toContain(late);
+            // Parked with its trial still running: nothing is charged, on both.
+            const running = trialing({ paused: true });
+            expect(noteOf({ ...running, action: 'cancel', payable: false })).toMatch(PROMISE);
+        });
+
         it('says the first charge was taken when the cancel comes back with a paid period', async () => {
             const row = trialing({ trial_ends_at: iso(-0.1) });
             const until = iso(29);

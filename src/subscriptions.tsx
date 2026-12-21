@@ -19,6 +19,8 @@ import {
     firstChargeOf,
     inTrial,
     MERCHANT_STOP,
+    planEndsFirst,
+    trialOver,
     neverPaid,
     notResumable,
     TRIAL,
@@ -336,6 +338,10 @@ function stoppedNote(row: MesubHeldSubscription): string {
 
 /** What to do or expect, in a sentence, when the status alone does not say. Null on a healthy one. */
 export function noteOf(row: MesubHeldSubscription): string | null {
+    // Parked after its trial's end: the charge may have gone before it was, as the cancel window says.
+    if (row.paused && row.status === 'trialing' && trialOver(row) && !planEndsFirst(row)) {
+        return TRIAL.ended;
+    }
     if (row.paused) return 'Parked: nothing is charged while it is.';
     // Never whose cause it is: the merchant's setup is not the subscriber's to read.
     if (row.blocked_since && ['trialing', 'active', 'unpaid'].includes(row.status)) {

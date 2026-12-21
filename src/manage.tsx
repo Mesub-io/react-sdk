@@ -157,6 +157,16 @@ function unsettled(action: MesubAction, settled: Settled): Failure {
     };
 }
 
+/**
+ * Cancelling with a payment missed: the period it was for is not paid, so
+ * access stops with the cancel, whatever `access_until` said while Mesub retried.
+ */
+const LATE = {
+    cancelling: (access: boolean) =>
+        `${access ? 'Your access ends now' : 'It stops now'}, and Mesub will not collect the missed payment. You can close it once the current period ends.`,
+    cancelled: 'Your access has ended, and Mesub will not collect the missed payment.',
+};
+
 /** What the action does, before anything is signed. */
 function consequence(
     action: MesubAction,
@@ -175,6 +185,7 @@ function consequence(
                 ? TRIAL.cancellingLate
                 : TRIAL.cancelling(until);
         }
+        if (subscription.status === 'unpaid') return LATE.cancelling(subscription.access);
         return subscription.access && until
             ? `You keep access until ${until}. Nothing more is charged.`
             : 'It stops now. Nothing more is charged.';
@@ -220,6 +231,7 @@ function outcome(
         if (before.status === 'trialing' && subscription.current_period_start) {
             return TRIAL.cancelledPaid(subscription.access ? until : null);
         }
+        if (before.status === 'unpaid' && !subscription.access) return LATE.cancelled;
         if (neverPaid(subscription) && trialOver(subscription)) {
             return TRIAL.cancelledLate(subscription.access);
         }

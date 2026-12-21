@@ -560,6 +560,32 @@ describe('cancel, resume, close: the wallet signs and sends, the server confirms
         expect(made(fetch)).toEqual(['GET /subscriptions', 'GET /plans/pro']);
     });
 
+    it.each([
+        [true, 'Your access ends now, and Mesub will not collect the missed payment.'],
+        [false, 'It stops now, and Mesub will not collect the missed payment.'],
+    ])('keeps no access on a late one cancelled, access %s before', async (access, words) => {
+        // Still open while Mesub retries: its date is not one a cancel keeps.
+        const late = subscription({ status: 'unpaid', payment_status: 'late', access });
+        setup({
+            held: [late],
+            overrides: {
+                'POST /subscriptions/sub_1/cancel/confirm': () =>
+                    json(201, { subscription: { ...cancelled, access: false } }),
+            },
+        });
+        fireEvent.click(within(await row()).getByRole('button', { name: 'Cancel' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog.textContent).toContain(words);
+        expect(dialog.textContent).not.toContain('You keep access');
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel subscription' }));
+        await within(dialog).findByRole('heading', { name: 'Subscription cancelled' });
+        expect(dialog.textContent).toContain(
+            'Your access has ended, and Mesub will not collect the missed payment.',
+        );
+        expect(dialog.textContent).not.toContain('You keep access');
+    });
+
     it('promises no charge when resuming on a plan that ends before the next one', async () => {
         const ends = new Date(Date.now() + 86_400_000).toISOString();
         const held = subscription({ ...cancelled, access_until: ends });

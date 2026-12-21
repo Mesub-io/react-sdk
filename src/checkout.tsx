@@ -1273,7 +1273,11 @@ function stageScreen(props: {
     const nextCharge = view.single || trialing ? null : moment(view.subscription.next_charge_at);
     // In its trial: free until then, when the first charge comes.
     const freeUntil = trialing
-        ? moment(view.subscription.trial_ends_at ?? view.subscription.next_charge_at)
+        ? moment(
+              view.subscription.access_until ??
+                  view.subscription.trial_ends_at ??
+                  view.subscription.next_charge_at,
+          )
         : null;
     // One charge: access stops at the plan's end, written as it was before signing.
     const accessUntil = view.single ? (ends ?? moment(view.subscription.access_until)) : null;

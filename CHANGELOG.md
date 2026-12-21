@@ -17,7 +17,9 @@ those of Mesub-io/react-sdk.
   `onSubscribed` then gets a `trialing` subscription: it exists, nothing is paid.
 - The list and Manage show a trial with its end and a Cancel, and a cancelled
   one for what it is. Periods of a subscription with a trial are counted in
-  days, as in the terms.
+  days, as in the terms. Once the trial's end is past, nothing says any more
+  that nothing is charged, and a cancel that came after the first charge says
+  that it was taken.
 - Asking for a transaction says what the widget can do in the request's body,
   `features: ['signs-first', 'trial']`, on `POST /subscriptions` and
   `/subscriptions/:id/transaction` too. No new header, so nothing to allow in

@@ -39,8 +39,9 @@ React 18 or 19. Works with Next.js's App Router: the build starts with
 `'use client'`. Nothing Solana to install on your side.
 
 On your server, `@mesub/node` with its routes mounted (`mesubRoutes` or
-`mesubRouteHandlers`): `@mesub/react` 0.1.x works with the routes of
-`@mesub/node` 0.1.x. Upgrade both to the same minor together.
+`mesubRouteHandlers`): `@mesub/react` 0.2.x works with the routes of
+`@mesub/node` 0.2.0 and later. Free trials, which Mesub does not offer yet, will
+need both `@mesub/react` 0.2.0 and `@mesub/node` 0.3.0.
 
 ## One line on each side
 

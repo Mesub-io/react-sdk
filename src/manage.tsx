@@ -16,7 +16,15 @@ import {
     type Failure,
     type WalletView,
 } from './screens';
-import { inTrial, TRIAL } from './trial';
+import {
+    inTrial,
+    MERCHANT_STOP,
+    neverPaid,
+    planEndsFirst,
+    TRIAL,
+    trialOver,
+    useTrialEnd,
+} from './trial';
 import type { MesubAction, MesubDeposit, MesubPlan, MesubSubscription, Settled } from './types';
 import {
     connectAccounts,
@@ -103,6 +111,9 @@ const APPROVE = {
         `One transaction, signed by your wallet. Mesub sends it, and your wallet pays the network fee: ${fee}.`,
 };
 
+const stoppedByMerchant = (error: unknown) =>
+    error instanceof MesubClientError && error.code === 'stopped_by_merchant';
+
 const messageOf = (error: unknown) =>
     error instanceof MesubClientError ? error.message : 'Something went wrong.';
 
@@ -155,12 +166,25 @@ function consequence(
     const end = subscription.access_until ?? subscription.current_period_end;
     const until = moment(end);
     if (action === 'cancel') {
-        if (subscription.status === 'trialing') return TRIAL.cancelling(until);
+        if (subscription.stop_reason === 'merchant') {
+            return MERCHANT_STOP.cancelling(subscription.access ? until : null);
+        }
+        if (subscription.status === 'trialing') {
+            // By the date, not the status read before: the first charge comes at the trial's end.
+            return trialOver(subscription) && !planEndsFirst(subscription)
+                ? TRIAL.cancellingLate
+                : TRIAL.cancelling(until);
+        }
         return subscription.access && until
             ? `You keep access until ${until}. Nothing more is charged.`
             : 'It stops now. Nothing more is charged.';
     }
     if (action === 'resume') {
+        if (neverPaid(subscription)) {
+            // Its trial ran out with the window open: taking it back is a new checkout.
+            if (!inTrial(subscription)) return TRIAL.resumingLate;
+            if (planEndsFirst(subscription)) return TRIAL.resuming(until, true);
+        }
         // The plan ends before a charge can run: resuming brings none back.
         if (end && until && noChargeAt(Date.parse(end), planEndsAt)) {
             // Mesub paid its deposit, so it may pay this fee too, for one in the token: not "nothing".
@@ -169,7 +193,7 @@ function consequence(
                 : `It runs again until ${planEnd(planEndsAt)}, when the plan ends. Nothing more is charged.`;
         }
         // Cancelled in its trial: nothing was charged before, and the first charge comes back.
-        if (inTrial(subscription)) return TRIAL.resuming(moment(subscription.trial_ends_at));
+        if (inTrial(subscription)) return TRIAL.resuming(until, false);
         return until
             ? `Charges start again on ${until}, as before.`
             : 'Charges start again, as before.';
@@ -177,14 +201,28 @@ function consequence(
     return DEPOSIT.closing(subscription.deposit);
 }
 
-/** What it became, once Mesub confirmed. `deposit`: who got it back, on a close. */
+/**
+ * What it became, once Mesub confirmed. `before`: as it stood when the window
+ * opened. `deposit`: who got it back, on a close.
+ */
 function outcome(
     action: MesubAction,
+    before: MesubSubscription,
     subscription: MesubSubscription,
     deposit: MesubDeposit | null | undefined,
 ): string {
     const until = moment(subscription.access_until ?? subscription.current_period_end);
     if (action === 'cancel') {
+        if (before.stop_reason === 'merchant') {
+            return MERCHANT_STOP.cancelled(subscription.access ? until : null);
+        }
+        // Opened in its trial, settled with a period paid: the first charge went before the cancel.
+        if (before.status === 'trialing' && subscription.current_period_start) {
+            return TRIAL.cancelledPaid(subscription.access ? until : null);
+        }
+        if (neverPaid(subscription) && trialOver(subscription)) {
+            return TRIAL.cancelledLate(subscription.access);
+        }
         return subscription.access && until
             ? `You keep access until ${until}.`
             : 'Nothing more is charged.';
@@ -268,6 +306,7 @@ export function Manage({
     const titleId = useId();
     const words = WORDS[action];
     const payer = subscription.wallet;
+    useTrialEnd(subscription);
 
     const [view, setViewState] = useState<View>({ name: 'confirm' });
     const [checking, setChecking] = useState(false);
@@ -415,7 +454,10 @@ export function Manage({
                 {
                     step: 'approve',
                     title: refused ? `Cannot ${action} it` : 'No answer',
-                    message: messageOf(error),
+                    // The merchant stopped it since it was read: in the checkout's own words.
+                    message: stoppedByMerchant(error)
+                        ? MERCHANT_STOP.refused(servedPlan?.project_name ?? 'The merchant')
+                        : messageOf(error),
                     moved: 'safe',
                     // Mesub's refusal is final for now; a silence is worth another try.
                     action: final ? 'close' : 'retry',
@@ -773,7 +815,7 @@ export function Manage({
                 <>
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
-                    <p>{outcome(action, view.subscription, view.deposit)}</p>
+                    <p>{outcome(action, subscription, view.subscription, view.deposit)}</p>
                     {view.signature ? (
                         <Explorer
                             signature={view.signature}

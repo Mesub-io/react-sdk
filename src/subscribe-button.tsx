@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { useMesubInternal, type SubscribeState } from './context';
 import { explorerUrl, moment } from './format';
-import { checkoutWords, TRIAL } from './trial';
+import { checkoutWords, firstChargeOf, TRIAL } from './trial';
 import type { MesubSubscription } from './types';
 
 export interface UseSubscribeOptions {
@@ -96,8 +96,8 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
         const { chain, theme } = useMesubInternal();
         const { state, subscription, signature, subscribe } = useSubscribe(plan, { onSubscribed });
         const busy = state === 'signing' || state === 'confirming';
-        const due = moment(subscription?.next_charge_at);
         const trialing = subscription?.status === 'trialing';
+        const due = moment(trialing ? firstChargeOf(subscription) : subscription?.next_charge_at);
 
         function click(event: MouseEvent<HTMLButtonElement>) {
             if (busy) return;

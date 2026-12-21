@@ -14,7 +14,16 @@ import { MesubClientError } from './errors';
 import { briefPrice, day, moment, fit, shortAddress } from './format';
 import { MesubPurchases } from './purchases';
 import { TokenLogo } from './screens';
-import { cadenceOf, inTrial, neverPaid, notResumable, TRIAL, trialNote } from './trial';
+import {
+    cadenceOf,
+    firstChargeOf,
+    inTrial,
+    MERCHANT_STOP,
+    neverPaid,
+    notResumable,
+    TRIAL,
+    trialNote,
+} from './trial';
 import type { MesubAction, MesubPlan, MesubSubscription } from './types';
 
 /** A subscription the customer holds, with what it allows now. */
@@ -194,11 +203,15 @@ export function useSubscriptions(): UseSubscriptionsResult {
     }, [reload, revision]);
 
     // A cancellation reaching its end turns closable, and one whose trial ends can no
-    // longer be resumed: weigh the dates again then.
+    // longer be resumed. A running trial that ends is no longer promised free. Weigh the
+    // dates again then.
     useEffect(() => {
         const ends = rows
-            .filter((row) => row.status === 'cancelled')
-            .flatMap((row) => [closesAt(row), Date.parse(row.trial_ends_at ?? '')])
+            .filter((row) => row.status === 'cancelled' || row.status === 'trialing')
+            .flatMap((row) => [
+                row.status === 'cancelled' ? closesAt(row) : Number.NaN,
+                Date.parse(row.trial_ends_at ?? ''),
+            ])
             .filter((end) => !Number.isNaN(end) && end > now);
         if (ends.length === 0) return;
         // setTimeout overflows past 24 days: nobody keeps the page open that long.
@@ -273,8 +286,8 @@ export function fact(row: MesubHeldSubscription): { term: string; date: string }
     }
     if (row.status === 'trialing') {
         return (
-            pick(TRIAL.firstCharge, row.next_charge_at) ??
-            pick(TRIAL.ends, row.trial_ends_at ?? row.access_until)
+            pick(TRIAL.firstCharge, firstChargeOf(row)) ??
+            pick('Access until', row.access_until ?? row.trial_ends_at ?? null)
         );
     }
     if (row.status === 'active') {
@@ -314,7 +327,7 @@ function stoppedNote(row: MesubHeldSubscription): string {
                 : row.access
                   ? 'you keep access for now'
                   : 'your access has ended';
-            return `Stopped by the merchant: Mesub charges nothing more, and ${access}. Its subscription account stays open on your wallet, so the plan's owner could still charge it until you cancel it.`;
+            return MERCHANT_STOP.note(access);
         }
         default:
             return 'Stopped after missed payments. Nothing more is charged.';
@@ -325,7 +338,7 @@ function stoppedNote(row: MesubHeldSubscription): string {
 export function noteOf(row: MesubHeldSubscription): string | null {
     if (row.paused) return 'Parked: nothing is charged while it is.';
     // Never whose cause it is: the merchant's setup is not the subscriber's to read.
-    if (row.blocked_since && (row.status === 'active' || row.status === 'unpaid')) {
+    if (row.blocked_since && ['trialing', 'active', 'unpaid'].includes(row.status)) {
         const until = moment(row.access_until);
         return `Payments are on hold for now. There is nothing for you to do${
             until ? `, and your access runs until ${until}` : ''
@@ -351,7 +364,7 @@ export function noteOf(row: MesubHeldSubscription): string | null {
         if (row.action === 'close') return `Cancelled, and over. ${DEPOSIT.closeNow(row.deposit)}`;
         // Theirs to reopen, not the subscriber's: no Resume is spoken of.
         if (row.stop_reason === 'merchant') {
-            return `Cancelled, after the merchant stopped it. Nothing more is charged. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+            return `${MERCHANT_STOP.cancelledNote} ${DEPOSIT.closeOnceEnded(row.deposit)}`;
         }
         if (row.access && inTrial(row)) return TRIAL.cancelledNote;
         // Its trial ended with nothing paid: no payment was missed.

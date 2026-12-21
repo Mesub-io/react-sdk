@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { cadence, moment, termsLines } from './format';
 import type { MesubSubscription } from './types';
 
@@ -55,6 +56,39 @@ export const notResumable = (
     now = Date.now(),
 ): boolean => row.stop_reason === 'merchant' || (neverPaid(row) && !inTrial(row, now));
 
+/**
+ * Past its trial's end: the first charge may have been taken since the row was
+ * read, so nothing may promise that nothing is charged any more.
+ */
+export const trialOver = (row: Pick<MesubSubscription, 'trial_ends_at'>, now = Date.now()) =>
+    Date.parse(row.trial_ends_at ?? '') <= now;
+
+type Dated = Pick<MesubSubscription, 'trial_ends_at' | 'access_until' | 'next_charge_at'>;
+
+/** The plan ends before the trial does: access stops with the plan, and no first charge comes. */
+export const planEndsFirst = (row: Pick<Dated, 'trial_ends_at' | 'access_until'>): boolean =>
+    Date.parse(row.access_until ?? '') < Date.parse(row.trial_ends_at ?? '');
+
+/** When a running trial is first charged; null when it never will be. */
+export const firstChargeOf = (row: Dated): string | null =>
+    planEndsFirst(row) ? null : row.next_charge_at;
+
+/** setTimeout overflows past 24 days: nobody keeps the page open that long. */
+const LONGEST_WAIT_MS = 2_000_000_000;
+
+/** Draws the screen again when the trial ends: what it promised stops being true then. */
+export function useTrialEnd(row: Pick<MesubSubscription, 'trial_ends_at'>): void {
+    const [, setPassed] = useState(false);
+    const end = Date.parse(row.trial_ends_at ?? '');
+
+    useEffect(() => {
+        const wait = end - Date.now();
+        if (!(wait > 0 && wait < LONGEST_WAIT_MS)) return;
+        const timer = setTimeout(() => setPassed(true), wait + 50);
+        return () => clearTimeout(timer);
+    }, [end]);
+}
+
 const count = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`;
 
 /** `Free for 7 days`: the start of the sentence, which the price and `cancelBefore` end. */
@@ -79,35 +113,77 @@ export const TRIAL = {
     /** Rows and labels. */
     status: 'Free trial',
     firstCharge: 'First charge',
-    ends: 'Trial ends',
     freeUntil: 'Free until',
 
-    /** Under a running trial in the list. With no charge to come, none is promised nor denied. */
-    note: (until: string | null, charged: boolean) =>
+    /** Under a running trial in the list. */
+    note: (until: string | null) =>
+        until
+            ? `Free trial until ${until}. Cancel before then and nothing is charged.`
+            : 'Free trial. Cancel before it ends and nothing is charged.',
+    /** The same with no charge to come, by the plan's end or for a reason not told. */
+    noteUncharged: (until: string | null, planEnds: boolean) =>
         !until
-            ? 'Free trial. Cancel before it ends and nothing is charged.'
-            : charged
-              ? `Free trial until ${until}. Cancel before then and nothing is charged.`
+            ? 'Free trial.'
+            : planEnds
+              ? `Free trial until ${until}, when the plan ends: no payment is taken.`
               : `Free trial until ${until}.`,
+    /** Its end passed on a page left open: what happened since is not known here. */
+    ended: 'Your free trial has ended: the first charge may already have been taken.',
     cancelledNote:
         'Cancelled during the free trial: nothing is charged. Resume before it ends to keep the subscription.',
     overNote:
-        'Cancelled. Your free trial is over, and nothing is charged. To come back, subscribe again: the first payment is then taken right away.',
+        'Cancelled. Your free trial is over. To come back, subscribe again: the first payment is then taken right away.',
 
     /** The cancel and resume dialogs. */
     cancelling: (until: string | null) =>
         until
             ? `You keep access until ${until}. Nothing is charged.`
             : 'It stops now. Nothing is charged.',
-    resuming: (until: string | null) =>
-        until
-            ? `Your free trial goes on. The first charge is on ${until}.`
-            : 'Your free trial goes on, with the first charge when it ends.',
+    cancellingLate:
+        'Your free trial has ended: the first charge may already have been taken. Cancelling stops any charge after it.',
+    /** Cancelled, and the answer carries a paid period: the charge won. */
+    cancelledPaid: (until: string | null) =>
+        `Your free trial had ended, and the first charge was taken.${
+            until ? ` You keep access until ${until}.` : ''
+        }`,
+    /** Cancelled past its end with nothing paid. Its date is behind: never "until" it. */
+    cancelledLate: (access: boolean) =>
+        access
+            ? 'Your free trial has ended.'
+            : 'Your free trial has ended, and your access with it.',
+    resuming: (until: string | null, planEnds: boolean) =>
+        !until
+            ? 'Your free trial goes on, with the first charge when it ends.'
+            : planEnds
+              ? `Your free trial goes on until ${until}, when the plan ends: no payment is taken.`
+              : `Your free trial goes on. The first charge is on ${until}.`,
+    resumingLate:
+        'Your free trial has ended. To come back, subscribe again: the first payment is then taken right away.',
+} as const;
+
+/**
+ * A subscription its merchant stopped, trial or not. Mesub charges it no more,
+ * but only the chain binds the plan's owner: they can pull once each period
+ * until a cancel, and a cancel takes effect when the period on Solana ends.
+ */
+export const MERCHANT_STOP = {
+    note: (access: string) =>
+        `Stopped by the merchant, and ${access}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
+    refused: (merchant: string) =>
+        `${merchant} stopped this subscription. Contact them to subscribe again.`,
+    cancelledNote:
+        "Cancelled, after the merchant stopped it. The plan's owner could still charge it until its current period on Solana ends.",
+    cancelling: (until: string | null) =>
+        `${until ? `You keep access until ${until}. ` : ''}Mesub charges nothing more. The cancel takes effect when the current period on Solana ends: until then, the plan's owner could still charge it.`,
+    cancelled: (until: string | null) =>
+        `${until ? `You keep access until ${until}. ` : ''}The plan's owner could still charge it until its current period on Solana ends.`,
 } as const;
 
 /** Under a trial that runs: until when it is free, and what cancelling does. */
 export function trialNote(row: MesubSubscription): string {
-    return TRIAL.note(moment(row.trial_ends_at), row.next_charge_at !== null);
+    const until = moment(row.access_until ?? row.trial_ends_at);
+    if (!firstChargeOf(row)) return TRIAL.noteUncharged(until, planEndsFirst(row));
+    return trialOver(row) ? TRIAL.ended : TRIAL.note(until);
 }
 
 /** What a refused checkout comes to, for the person at the screen. */
@@ -142,7 +218,7 @@ export function checkoutRefusal(code: string | null, merchant: string): Checkout
         case 'stopped_by_merchant':
             return {
                 title: 'Cannot subscribe',
-                message: `${merchant} stopped this subscription. Contact them to subscribe again.`,
+                message: MERCHANT_STOP.refused(merchant),
                 broken: false,
             };
         default:

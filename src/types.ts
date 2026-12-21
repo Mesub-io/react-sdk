@@ -92,7 +92,7 @@ export interface MesubSubscription {
     // authority_closed, or null. A newer one is read as null.
     late_reason: string | null;
     // Why a `stopped` one stopped; null on one stopped before Mesub recorded why, and on any
-    // other status, but `merchant` is kept once cancelled: it cannot be resumed. Absent from an older server. A newer one is read as null.
+    // other status, but `merchant` is kept once cancelled or ended: only the merchant can reopen it. Absent from an older server. A newer one is read as null.
     stop_reason?: MesubStopReason | null;
     // Whether it grants access now.
     access: boolean;

@@ -34,7 +34,7 @@ import {
     type MesubHeldSubscription,
 } from './subscriptions';
 import { DEPOSIT } from './deposit';
-import { cadenceOf, TRIAL } from './trial';
+import { cadenceOf, planEndsFirst, TRIAL } from './trial';
 import { offerPrice } from './buy-button';
 import { purchaseAccess, usePurchases } from './purchases';
 import type { MesubAction, MesubPlan, MesubSubscriptionDetail } from './types';
@@ -163,7 +163,9 @@ export function SubscriptionDialog({
         const dated = fact(row);
         const since = day(row.confirmed_at);
         const note = noteOf(row);
-        const upcoming = detail?.upcoming ?? [];
+        // A trial the plan's end cuts short is never charged, whatever date it was given.
+        const uncharged = row.status === 'trialing' && planEndsFirst(row);
+        const upcoming = uncharged ? [] : (detail?.upcoming ?? []);
         const past = detail?.payments ?? [];
         // The server said it could not read them: said, never shown as no payment at all.
         const unread = detail?.payments === null && detail.payments_error !== null;

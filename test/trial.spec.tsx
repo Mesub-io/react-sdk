@@ -487,6 +487,144 @@ describe('a trial in the list and in Manage', () => {
         expect(said()).not.toContain('every month');
     });
 
+    describe('once its end is past, on a page left open', () => {
+        const PROMISE = /nothing (more )?is charged/i;
+        const late = 'Your free trial has ended: the first charge may already have been taken.';
+
+        it('stops promising, in the list and in a cancel window already open', async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            list([trialing({ trial_ends_at: iso(1) })]);
+            const item = await screen.findByRole('listitem');
+            expect(item.textContent).toMatch(PROMISE);
+            fireEvent.click(within(item).getByRole('button', { name: 'Cancel' }));
+            expect(said()).toMatch(PROMISE);
+
+            await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
+
+            expect(item.textContent).toContain(late);
+            expect(item.textContent).not.toMatch(PROMISE);
+            expect(said()).toContain(`${late} Cancelling stops any charge after it.`);
+            expect(said()).not.toMatch(PROMISE);
+        });
+
+        it('says the first charge was taken when the cancel comes back with a paid period', async () => {
+            const row = trialing({ trial_ends_at: iso(-0.1) });
+            const until = iso(29);
+            list([row], {
+                'POST /subscriptions/sub_1/cancel': built,
+                'POST /subscriptions/sub_1/cancel/confirm': () =>
+                    json(201, {
+                        subscription: {
+                            ...row,
+                            status: 'cancelled',
+                            next_charge_at: null,
+                            current_period_start: row.trial_ends_at,
+                            current_period_end: until,
+                            access_until: until,
+                        },
+                    }),
+            });
+            fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+            await press('Cancel subscription');
+            await heading('Subscription cancelled');
+
+            expect(said()).toContain(
+                `Your free trial had ended, and the first charge was taken. You keep access until ${moment(until)}.`,
+            );
+            expect(said()).not.toMatch(PROMISE);
+        });
+
+        it.each([
+            [false, 'Your free trial has ended, and your access with it.'],
+            [true, 'Your free trial has ended.'],
+        ])(
+            'promises nothing when the cancel comes back unpaid, access %s',
+            async (access, words) => {
+                const row = trialing({ trial_ends_at: iso(-0.1) });
+                list([row], {
+                    'POST /subscriptions/sub_1/cancel': built,
+                    'POST /subscriptions/sub_1/cancel/confirm': () =>
+                        json(201, {
+                            subscription: {
+                                ...row,
+                                status: 'cancelled',
+                                access,
+                                next_charge_at: null,
+                            },
+                        }),
+                });
+                fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+                await press('Cancel subscription');
+                await heading('Subscription cancelled');
+
+                expect(said()).toContain(words);
+                expect(said()).not.toContain('You keep access until');
+                expect(said()).not.toMatch(PROMISE);
+            },
+        );
+
+        it('sends a resume left open to a new subscribe', async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            list([trialing({ status: 'cancelled', next_charge_at: null, trial_ends_at: iso(1) })]);
+            fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+            expect(said()).toContain('Your free trial goes on.');
+
+            await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
+            expect(said()).toContain('Your free trial has ended. To come back, subscribe again');
+        });
+    });
+
+    describe('on a plan that ends before it', () => {
+        const cut = () =>
+            trialing({ trial_ends_at: iso(7), access_until: iso(5), next_charge_at: null });
+
+        it('dates it by its access and announces no charge', async () => {
+            const row = cut();
+            const until = moment(row.access_until);
+            list([row]);
+            const item = await screen.findByRole('listitem');
+
+            expect(within(item).getByText('Access until').nextElementSibling!.textContent).toBe(
+                until,
+            );
+            expect(item.textContent).toContain(
+                `Free trial until ${until}, when the plan ends: no payment is taken.`,
+            );
+            expect(item.textContent).not.toContain(moment(row.trial_ends_at));
+            expect(item.textContent).not.toContain('First charge');
+        });
+
+        it('announces none even when a date for it is served', async () => {
+            const row = { ...cut(), next_charge_at: iso(7) };
+            list([row]);
+            expect((await screen.findByRole('listitem')).textContent).not.toContain('First charge');
+
+            await press('Manage subscription');
+            const dialog = within(await screen.findByRole('dialog'));
+            await dialog.findByText('Free trial');
+            await dialog.findByText('Access until');
+            expect(said()).not.toContain('First charge');
+        });
+
+        it('promises no first charge on a resume', async () => {
+            const row = { ...cut(), status: 'cancelled' as const };
+            list([row]);
+            fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+
+            expect(said()).toContain(
+                `Your free trial goes on until ${moment(row.access_until)}, when the plan ends: no payment is taken.`,
+            );
+        });
+    });
+
+    it('says its payments are on hold, as on any other', () => {
+        const row = trialing({ blocked_since: iso(-1) });
+
+        expect(noteOf({ ...row, action: 'cancel', payable: false })).toContain(
+            'Payments are on hold for now.',
+        );
+    });
+
     it('promises nothing on a trial with no charge after it', () => {
         const row = trialing({ next_charge_at: null });
         const held = { ...row, action: 'cancel', payable: false } as const;
@@ -517,7 +655,7 @@ describe('a trial in the list and in Manage', () => {
         );
 
         expect(second!.textContent).toContain(
-            'Your free trial is over, and nothing is charged. To come back, subscribe again',
+            'Your free trial is over. To come back, subscribe again',
         );
         // Nothing was paid from it, cancelled or not.
         for (const each of [first!, second!]) {
@@ -538,7 +676,7 @@ describe('a trial in the list and in Manage', () => {
 
         await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
         expect(item.queryByRole('button')).toBeNull();
-        expect(item.getByText(/Your free trial is over, and nothing is charged/)).toBeTruthy();
+        expect(item.getByText(/Your free trial is over\. To come back/)).toBeTruthy();
     });
 
     it('offers no Resume on a cancellation the merchant had stopped', async () => {
@@ -572,6 +710,53 @@ describe('a trial in the list and in Manage', () => {
         expect(screen.queryByText('Pays from')).toBeNull();
     });
 
+    it('says what a cancel does to one the merchant stopped, before and after', async () => {
+        const row = trialing({ status: 'stopped', stop_reason: 'merchant', next_charge_at: null });
+        list([row], {
+            'POST /subscriptions/sub_1/cancel': built,
+            'POST /subscriptions/sub_1/cancel/confirm': () =>
+                json(201, { subscription: { ...row, status: 'cancelled' } }),
+        });
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+        expect(said()).toContain('The cancel takes effect when the current period on Solana ends');
+        expect(said()).not.toMatch(/nothing (more )?is charged/i);
+
+        await press('Cancel subscription');
+        await heading('Subscription cancelled');
+        expect(said()).toContain(
+            "The plan's owner could still charge it until its current period on Solana ends.",
+        );
+    });
+
+    it('says who stopped it when a resume is refused for that', async () => {
+        list([trialing({ status: 'cancelled', next_charge_at: null })], {
+            'POST /subscriptions/sub_1/resume': () =>
+                refusal(409, 'stopped_by_merchant', 'Send reopen: true from your server.'),
+        });
+        fireEvent.click(await screen.findByRole('button', { name: 'Resume' }));
+        await press('Resume subscription');
+
+        await heading('Cannot resume it');
+        expect(screen.getByRole('alert').textContent).toBe(
+            'Fraise stopped this subscription. Contact them to subscribe again.',
+        );
+    });
+
+    it('never speaks of subscribing again on one the merchant stopped, cancelled or ended', () => {
+        const over = { access: false, trial_ends_at: iso(-1), stop_reason: 'merchant' } as const;
+        const held = { action: null, payable: false } as const;
+
+        for (const status of ['stopped', 'cancelled', 'ended'] as const) {
+            expect(noteOf({ ...trialing({ ...over, status }), ...held })).not.toMatch(
+                /subscribe|resume/i,
+            );
+        }
+        // Its account is closed: nobody can charge it.
+        expect(
+            noteOf({ ...trialing({ ...over, status: 'ended', closable: false }), ...held }),
+        ).toBe('Ended. Nothing more is charged.');
+    });
+
     it('never guesses when a cancelled trial can be closed', async () => {
         const over = trialing({ status: 'cancelled', access: false, trial_ends_at: iso(-1) });
         list([over]);
@@ -590,9 +775,16 @@ describe('a trial in the list and in Manage', () => {
         const open = trialing(stopped);
 
         expect(noteOf({ ...open, ...held })).toContain(
-            `Stopped by the merchant: Mesub charges nothing more, and you keep access until ${moment(open.access_until)}.`,
+            `Stopped by the merchant, and you keep access until ${moment(open.access_until)}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
         );
         expect(noteOf({ ...open, ...held, access: false })).toContain('your access has ended');
+        // Cancelled, its account still open: the plan's owner can pull until the period ends.
+        const cancelled = noteOf({ ...open, ...held, status: 'cancelled', action: null });
+        expect(cancelled).toContain(
+            "The plan's owner could still charge it until its current period on Solana ends.",
+        );
+        expect(cancelled).not.toContain('until you cancel');
+        expect(cancelled).not.toContain('Nothing more is charged');
     });
 });
 

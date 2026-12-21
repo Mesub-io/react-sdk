@@ -121,6 +121,9 @@ describe('a checkout refused before anything is signed', () => {
         expect(said()).toContain('A payment of yours is on its way.');
         expect(said()).not.toContain('Nothing was charged');
         expect(screen.getAllByRole('button', { name: action }).length).toBeGreaterThan(0);
+        // Another wallet would pay a second time.
+        expect(screen.queryByRole('button', { name: 'Use another wallet' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
         if (action === 'Close') {
             expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
         }

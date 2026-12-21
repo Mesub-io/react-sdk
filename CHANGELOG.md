@@ -58,7 +58,7 @@ those of Mesub-io/react-sdk.
 - An error thrown by your `onSubscribed` reaches your console, and no longer
   shows a payment made as pending. It is called once per subscription.
 - "Nothing was charged." is no longer said beside a reason that says a payment
-  landed; "Plan not found" is said on a 404 only.
+  landed or may, nor is another wallet offered there; "Plan not found" is said on a 404 only.
 - A customer with lifetime access is told so in their words.
 - `SubscribeButton` and `BuyButton` follow a change of `plan` or `offer`;
   `BuyButton` can be pressed again after the way back from the checkout.

@@ -1807,7 +1807,9 @@ describe('a fresh transaction, once the terms are signed', () => {
                 'Reworded any day. Contact Fraise before you pay again.',
             );
             expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
-            expect(within(dialog).queryByRole('button', { name: /Try again|wallet/ })).toBeNull();
+            expect(
+                within(dialog).queryByRole('button', { name: /Try again|wallet|Back/ }),
+            ).toBeNull();
         },
     );
 });

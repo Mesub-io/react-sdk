@@ -5,7 +5,7 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-21)
 
 - Ready for free trials, which Mesub does not serve yet: nothing changes on
   screen until it does. A minor because two types grow, `MesubSubscriptionStatus`

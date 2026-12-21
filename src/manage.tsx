@@ -174,6 +174,10 @@ const LATE = {
     cancelled: 'Your access has ended, and Mesub will not collect the missed payment.',
 };
 
+/** Cancelling between two periods: true whether the next one was paid meanwhile or not. */
+const PERIOD_OVER =
+    'The period you paid for has ended, so your access may stop now. Nothing more is charged.';
+
 /** What the action does, before anything is signed. */
 function consequence(
     action: MesubAction,
@@ -193,6 +197,10 @@ function consequence(
                 : TRIAL.cancelling(until);
         }
         if (subscription.status === 'unpaid') return LATE.cancelling(subscription.access);
+        // Its paid period is over and the next payment is not read yet: a cancel now drops the
+        // days `access_until` lends meanwhile. Or it was paid since, on a page left open.
+        const paidUntil = Date.parse(subscription.current_period_end ?? '');
+        if (subscription.status === 'active' && paidUntil <= Date.now()) return PERIOD_OVER;
         return subscription.access && until
             ? `You keep access until ${until}. Nothing more is charged.`
             : 'It stops now. Nothing more is charged.';
@@ -218,6 +226,9 @@ function consequence(
         }
         // Cancelled in its trial: nothing was charged before, and the first charge comes back.
         if (inTrial(subscription)) return TRIAL.resuming(until, false);
+        if (subscription.paused) {
+            return 'It runs again, but stays parked: nothing is charged while it is.';
+        }
         return until
             ? `Charges start again on ${until}, as before.`
             : 'Charges start again, as before.';
@@ -486,6 +497,8 @@ export function Manage({
             const refused = error instanceof MesubClientError && error.status !== null;
             // Mesub's daily bound on the fees it pays is a refusal for now, as final as any.
             const final = refused && (error.status !== 429 || bounded(error));
+            // Done elsewhere since the list was read: Mesub recorded it as it refused, so read again.
+            if (refused && error.status === 409) latest.current.onChanged(null);
             if (final && latest.current.onRefused) {
                 latest.current.onRefused(error);
                 return;

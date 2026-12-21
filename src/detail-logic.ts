@@ -1,16 +1,20 @@
 import { brief, grouped, tokenOf, type Brief } from './format';
 import type { MesubPayment, MesubPlan, MesubSubscription } from './types';
 
-/** Statuses of a subscription worth opening first: something is still running or owed. */
-const LIVE = ['trialing', 'active', 'unpaid', 'cancelled', 'stopped'];
+/** Statuses of a subscription worth opening first: it will be charged, or a payment is owed. */
+const LIVE = ['trialing', 'active', 'unpaid'];
+
+/** Then one that is charged no more and not over yet: resumed, or closed later. */
+const LEAVING = ['cancelled', 'stopped'];
 
 /** Nothing to manage: checkouts nobody signed, and rows a newer one replaced. */
 const NOT_ONE = ['pending', 'expired', 'failed', 'superseded'];
 
 /**
  * The one subscription the Manage window is about: the customer's to that
- * plan, or to any when none is named. A live one before an ended one, the
- * newest first within each. Null when there is none.
+ * plan, or to any when none is named. One that will be charged before one that
+ * was cancelled or stopped, before an ended one, the newest first within each:
+ * the one hidden is never one that still takes money. Null when there is none.
  */
 export function pickSubscription(
     rows: readonly MesubSubscription[],
@@ -21,7 +25,8 @@ export function pickSubscription(
         .filter((row) => plan === undefined || row.plan === plan)
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 
-    return theirs.find((row) => LIVE.includes(row.status)) ?? theirs[0] ?? null;
+    const first = (statuses: string[]) => theirs.find((row) => statuses.includes(row.status));
+    return first(LIVE) ?? first(LEAVING) ?? theirs[0] ?? null;
 }
 
 /** How one charge reads: a word, and whether it went well, badly, or neither. */

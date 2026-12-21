@@ -107,8 +107,15 @@ function actionOf(subscription: MesubSubscription, now: number): MesubAction | n
     // Not while access still runs past the chain's period.
     const running = accessOutlasts(subscription) && Date.parse(subscription.access_until!) > now;
     if (subscription.closable === true && !running) return 'close';
-    // Nobody can charge it again, nor bring it back: nothing to cancel.
-    if (status === 'stopped' && subscription.stop_reason === 'authority_closed') return null;
+    // Nobody can charge it again, nor bring it back: nothing to cancel. Unless Mesub paid its
+    // deposit: Solana then lets it be closed only once cancelled (Mesub-io/backend#742).
+    if (
+        status === 'stopped' &&
+        subscription.stop_reason === 'authority_closed' &&
+        subscription.deposit?.paid_by !== 'mesub'
+    ) {
+        return null;
+    }
     if (['trialing', 'active', 'unpaid', 'stopped'].includes(status)) return 'cancel';
     if (status === 'cancelled') {
         const end = closesAt(subscription);
@@ -289,6 +296,10 @@ export function useSubscriptions(): UseSubscriptionsResult {
     return { state, subscriptions, hasMore, error, reload, payNow, manage };
 }
 
+/** Parked by its merchant, and running otherwise: once cancelled or over, that is what it is. */
+export const parked = (row: Pick<MesubSubscription, 'paused' | 'status'>): boolean =>
+    row.paused && ['trialing', 'active', 'unpaid'].includes(row.status);
+
 export const STATUS: Record<string, string> = {
     trialing: TRIAL.status,
     active: 'Active',
@@ -347,7 +358,11 @@ function stoppedNote(row: MesubHeldSubscription): string {
             return `Stopped: the missed payment was not paid by the date to pay by, and your access has ended. ${open}`;
         case 'authority_closed':
             return `Stopped: your wallet's approval for this token was closed for good, so no payment can go through any more, and your access has ended.${
-                row.action === 'close' ? ` ${DEPOSIT.closeNow(row.deposit)}` : ''
+                row.action === 'close'
+                    ? ` ${DEPOSIT.closeNow(row.deposit)}`
+                    : row.action === 'cancel'
+                      ? ' Cancel it, then close it once its current period ends, to be able to subscribe again.'
+                      : ''
             }`;
         case 'merchant': {
             // The merchant chose when access stops: now, or at the end of what was paid or free.
@@ -369,16 +384,21 @@ function stoppedNote(row: MesubHeldSubscription): string {
 /** What to do or expect, in a sentence, when the status alone does not say. Null on a healthy one. */
 export function noteOf(row: MesubHeldSubscription): string | null {
     // Parked after its trial's end: the charge may have gone before it was, as the cancel window says.
-    if (row.paused && row.status === 'trialing' && trialOver(row) && !planEndsFirst(row)) {
+    if (parked(row) && row.status === 'trialing' && trialOver(row) && !planEndsFirst(row)) {
         return TRIAL.ended;
     }
-    if (row.paused) return 'Parked: nothing is charged while it is.';
+    if (parked(row)) {
+        return `Parked: nothing is charged while it is.${row.access ? '' : ' Your access is off.'}`;
+    }
     // Never whose cause it is: the merchant's setup is not the subscriber's to read.
     if (row.blocked_since && ['trialing', 'active', 'unpaid'].includes(row.status)) {
         const until = moment(row.access_until);
-        return `Payments are on hold for now. There is nothing for you to do${
-            until ? `, and your access runs until ${until}` : ''
-        }.`;
+        const access = !row.access
+            ? ', but your access is off until they start again'
+            : until
+              ? `, and your access runs until ${until}`
+              : '';
+        return `Payments are on hold for now. There is nothing for you to do${access}.`;
     }
     if (row.status === 'trialing') return trialNote(row);
     if (row.status === 'unpaid') {
@@ -412,6 +432,10 @@ export function noteOf(row: MesubHeldSubscription): string | null {
         // Its trial ended with nothing paid: no payment was missed.
         if (neverPaid(row)) {
             return `${TRIAL.overNote} ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+        }
+        // Paid up, and its access over before Solana's own period is.
+        if (!row.access && row.payment_status === 'paid') {
+            return `Cancelled, and your access has ended. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
         }
         // Cancelled with a payment missed: no resume, and the payment is not collected.
         if (!row.access) {
@@ -583,8 +607,8 @@ export function ManageSubscriptions({ onChanged, purchases, ...rest }: ManageSub
                                     <strong>{name}</strong>
                                     {plan ? <span>by {plan.project_name}</span> : null}
                                 </div>
-                                <span data-mesub-status={row.paused ? 'paused' : row.status}>
-                                    {row.paused ? 'Parked' : (STATUS[row.status] ?? row.status)}
+                                <span data-mesub-status={parked(row) ? 'paused' : row.status}>
+                                    {parked(row) ? 'Parked' : (STATUS[row.status] ?? row.status)}
                                 </span>
                             </div>
                             {plan && price ? (

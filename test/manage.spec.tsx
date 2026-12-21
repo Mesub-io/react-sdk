@@ -288,6 +288,8 @@ describe('the list', () => {
                         next_charge_at: null,
                         closable: false,
                         closable_from: '2999-10-04T12:00:00.000Z',
+                        // As Mesub serves a late one cancelled: no payment, and none to come.
+                        payment_status: 'none',
                     }),
                 ],
             });

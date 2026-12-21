@@ -18,11 +18,12 @@ import {
     cadenceOf,
     firstChargeOf,
     inTrial,
-    MERCHANT_STOP,
+    STOPPED,
     planEndsFirst,
     trialOver,
     neverPaid,
-    notResumable,
+    RESUME,
+    resumable,
     TRIAL,
     trialNote,
 } from './trial';
@@ -75,14 +76,37 @@ function closesAt(subscription: MesubSubscription): number {
     const guess = subscription.trial_ends_at
         ? null
         : (subscription.access_until ?? subscription.current_period_end);
-    return Date.parse(subscription.closable_from ?? guess ?? '');
+    const closable = Date.parse(subscription.closable_from ?? guess ?? '');
+    if (!accessOutlasts(subscription)) return closable;
+    const access = Date.parse(subscription.access_until ?? '');
+    // No date for the chain's side: only one it lets close already waits for the access alone.
+    if (Number.isNaN(closable)) return subscription.closable === true ? access : closable;
+    return Math.max(closable, access);
+}
+
+/**
+ * Cancelled, with access that can run past its period on Solana: a trial moves
+ * the paid period behind the chain's, so it could close with days still paid.
+ * Close waits for the access to end. Only a server that says `resume_until`
+ * serves such dates; one that began with a trial and reads as `ended` from the chain's
+ * end, with access, is the same.
+ */
+function accessOutlasts(row: MesubSubscription): boolean {
+    return (
+        ((row.status === 'ended' && Boolean(row.trial_ends_at)) ||
+            (row.status === 'cancelled' && row.resume_until !== undefined)) &&
+        row.access &&
+        !Number.isNaN(Date.parse(row.access_until ?? ''))
+    );
 }
 
 function actionOf(subscription: MesubSubscription, now: number): MesubAction | null {
     const { status } = subscription;
     // Mesub says whether the chain lets it close now (Mesub-io/backend#402): an ended one, a
     // cancellation past its end, one stopped because its wallet closed Mesub's access for good.
-    if (subscription.closable === true) return 'close';
+    // Not while access still runs past the chain's period.
+    const running = accessOutlasts(subscription) && Date.parse(subscription.access_until!) > now;
+    if (subscription.closable === true && !running) return 'close';
     // Nobody can charge it again, nor bring it back: nothing to cancel.
     if (status === 'stopped' && subscription.stop_reason === 'authority_closed') return null;
     if (['trialing', 'active', 'unpaid', 'stopped'].includes(status)) return 'cancel';
@@ -91,9 +115,10 @@ function actionOf(subscription: MesubSubscription, now: number): MesubAction | n
         // Past its end with the page still open: the server will say `ended` next read.
         if (!Number.isNaN(end) && end <= now) return 'close';
         // Cancelled with a payment missed: it cannot be resumed, only closed once it ends.
-        return subscription.access && !notResumable(subscription, now) ? 'resume' : null;
+        return subscription.access && resumable(subscription, now) ? 'resume' : null;
     }
     if (status === 'ended') {
+        if (running) return null;
         // A server that says it: not closable means its account is gone, or Mesub cannot close it.
         if (subscription.closable === false) return null;
         // Its account is gone already: closed here, or outside Mesub (`closed_elsewhere`,
@@ -209,10 +234,11 @@ export function useSubscriptions(): UseSubscriptionsResult {
     // dates again then.
     useEffect(() => {
         const ends = rows
-            .filter((row) => row.status === 'cancelled' || row.status === 'trialing')
+            .filter((row) => ['cancelled', 'trialing', 'ended'].includes(row.status))
             .flatMap((row) => [
-                row.status === 'cancelled' ? closesAt(row) : Number.NaN,
+                row.status === 'trialing' ? Number.NaN : closesAt(row),
                 Date.parse(row.trial_ends_at ?? ''),
+                Date.parse(row.resume_until ?? ''),
             ])
             .filter((end) => !Number.isNaN(end) && end > now);
         if (ends.length === 0) return;
@@ -279,7 +305,7 @@ export function fact(row: MesubHeldSubscription): { term: string; date: string }
         const date = moment(iso);
         return date ? { term, date } : null;
     };
-    if (row.status === 'cancelled') {
+    if (row.status === 'cancelled' || (row.status === 'ended' && accessOutlasts(row))) {
         return pick('Access until', row.access_until ?? row.current_period_end);
     }
     // On Free no try of Mesub's comes: what is left is the date to pay by.
@@ -305,7 +331,8 @@ export function fact(row: MesubHeldSubscription): { term: string; date: string }
  */
 export function closeFrom(row: MesubHeldSubscription): string | null {
     if (row.closable !== false || row.action === 'close') return null;
-    return moment(row.closable_from);
+    if (!row.closable_from || !accessOutlasts(row)) return moment(row.closable_from);
+    return moment(new Date(closesAt(row)).toISOString());
 }
 
 /** Why it stopped, by `stop_reason`, in the words the subscriber reads. */
@@ -329,8 +356,10 @@ function stoppedNote(row: MesubHeldSubscription): string {
                 : row.access
                   ? 'you keep access for now'
                   : 'your access has ended';
-            return MERCHANT_STOP.note(access);
+            return STOPPED.note(access);
         }
+        case 'trial_over':
+            return STOPPED.trialOver(row.access);
         default:
             return 'Stopped after missed payments. Nothing more is charged.';
     }
@@ -370,7 +399,13 @@ export function noteOf(row: MesubHeldSubscription): string | null {
         if (row.action === 'close') return `Cancelled, and over. ${DEPOSIT.closeNow(row.deposit)}`;
         // Theirs to reopen, not the subscriber's: no Resume is spoken of.
         if (row.stop_reason === 'merchant') {
-            return `${MERCHANT_STOP.cancelledNote} ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+            return `${STOPPED.cancelledNote} ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+        }
+        // The server says until when it can be resumed, which can be before its access ends.
+        if (row.resume_until !== undefined && row.access && !(neverPaid(row) && !inTrial(row))) {
+            return row.action === 'resume'
+                ? RESUME.note(moment(row.resume_until), inTrial(row))
+                : RESUME.late(moment(row.access_until), inTrial(row));
         }
         if (row.access && inTrial(row)) return TRIAL.cancelledNote;
         // Its trial ended with nothing paid: no payment was missed.
@@ -385,6 +420,8 @@ export function noteOf(row: MesubHeldSubscription): string | null {
     }
     if (row.status === 'stopped') return stoppedNote(row);
     if (row.status === 'ended') {
+        const access = accessOutlasts(row) ? moment(row.access_until) : null;
+        if (access && row.action !== 'close') return `Ended. You keep access until ${access}.`;
         return row.action === 'close'
             ? `Ended. ${DEPOSIT.closeNow(row.deposit)}`
             : 'Ended. Nothing more is charged.';

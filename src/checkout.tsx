@@ -36,7 +36,7 @@ import {
     checkoutRefusal,
     checkoutWords,
     firstChargeAt,
-    notResumable,
+    resumable,
     termsCadence,
     TRIAL,
     trialDays,
@@ -193,7 +193,7 @@ function wayOut(error: unknown): WayOut | null {
  */
 function cancelledFor(action: WayOut['action'], subscription: MesubSubscription): boolean {
     if (action === 'resume') {
-        return subscription.status === 'cancelled' && !notResumable(subscription);
+        return subscription.status === 'cancelled' && resumable(subscription);
     }
     if (subscription.closable === false) return false;
     return (
@@ -1041,7 +1041,7 @@ function stageScreen(props: {
                 <>
                     {merchant}
                     <h2 id={titleId}>{plan.name}</h2>
-                    <Price plan={plan} every={every} single={single} trial={trial} />
+                    <Price plan={plan} every={every} single={single} trial={trial} offered />
                     {ends ? (
                         <p data-mesub-ends="">
                             {single

@@ -20,6 +20,14 @@ those of Mesub-io/react-sdk.
   days, as in the terms. Once the trial's end is past, nothing says any more
   that nothing is charged, and a cancel that came after the first charge says
   that it was taken.
+- The plan's screen says a trial is "For new subscribers", as it shows before the
+  wallet is known: one that comes back has none, and the next screen says so.
+- Resume follows `resume_until`, when the server says it: until that date, gone
+  on it even on a page left open, and never offered on `null`. Access can run
+  longer and stays shown; Close waits for it to end. A server that does not
+  serve it is read as before.
+- `MesubStopReason` also gains `trial_over`: a trial resumed from the wallet
+  itself after its end. It is said as such, with Cancel and no Resume.
 - Asking for a transaction says what the widget can do in the request's body,
   `features: ['signs-first', 'trial']`, on `POST /subscriptions` and
   `/subscriptions/:id/transaction` too. No new header, so nothing to allow in

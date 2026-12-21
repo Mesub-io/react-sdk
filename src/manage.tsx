@@ -18,12 +18,15 @@ import {
 } from './screens';
 import {
     inTrial,
-    MERCHANT_STOP,
+    STOPPED,
     neverPaid,
     planEndsFirst,
+    RESUME,
+    resumable,
+    stillOpen,
     TRIAL,
     trialOver,
-    useTrialEnd,
+    useDatesPassing,
 } from './trial';
 import type { MesubAction, MesubDeposit, MesubPlan, MesubSubscription, Settled } from './types';
 import {
@@ -176,8 +179,8 @@ function consequence(
     const end = subscription.access_until ?? subscription.current_period_end;
     const until = moment(end);
     if (action === 'cancel') {
-        if (subscription.stop_reason === 'merchant') {
-            return MERCHANT_STOP.cancelling(subscription.access ? until : null);
+        if (stillOpen(subscription)) {
+            return STOPPED.cancelling(subscription.access ? until : null);
         }
         if (subscription.status === 'trialing') {
             // By the date, not the status read before: the first charge comes at the trial's end.
@@ -194,7 +197,13 @@ function consequence(
         if (neverPaid(subscription)) {
             // Its trial ran out with the window open: taking it back is a new checkout.
             if (!inTrial(subscription)) return TRIAL.resumingLate;
-            if (planEndsFirst(subscription)) return TRIAL.resuming(until, true);
+            if (resumable(subscription) && planEndsFirst(subscription)) {
+                return TRIAL.resuming(until, true);
+            }
+        }
+        // Its time ran out with the window open: the access already paid stays.
+        if (!resumable(subscription)) {
+            return RESUME.late(subscription.access ? until : null, inTrial(subscription));
         }
         // The plan ends before a charge can run: resuming brings none back.
         if (end && until && noChargeAt(Date.parse(end), planEndsAt)) {
@@ -224,8 +233,8 @@ function outcome(
 ): string {
     const until = moment(subscription.access_until ?? subscription.current_period_end);
     if (action === 'cancel') {
-        if (before.stop_reason === 'merchant') {
-            return MERCHANT_STOP.cancelled(subscription.access ? until : null);
+        if (stillOpen(before)) {
+            return STOPPED.cancelled(subscription.access ? until : null);
         }
         // Opened in its trial, settled with a period paid: the first charge went before the cancel.
         if (before.status === 'trialing' && subscription.current_period_start) {
@@ -318,7 +327,7 @@ export function Manage({
     const titleId = useId();
     const words = WORDS[action];
     const payer = subscription.wallet;
-    useTrialEnd(subscription);
+    useDatesPassing(subscription);
 
     const [view, setViewState] = useState<View>({ name: 'confirm' });
     const [checking, setChecking] = useState(false);
@@ -383,6 +392,7 @@ export function Manage({
     // The wallet already showing the paying account signs; else the subscriber picks one.
     async function start() {
         if (shown.current.name !== 'confirm') return;
+        if (action === 'resume' && !resumable(subscription)) return;
         const current = begin();
         setView({ name: 'finding' });
         // A wallet that never answers a silent connect must not hold the dialog.
@@ -468,7 +478,7 @@ export function Manage({
                     title: refused ? `Cannot ${action} it` : 'No answer',
                     // The merchant stopped it since it was read: in the checkout's own words.
                     message: stoppedByMerchant(error)
-                        ? MERCHANT_STOP.refused(servedPlan?.project_name ?? 'The merchant')
+                        ? STOPPED.refused(servedPlan?.project_name ?? 'The merchant')
                         : messageOf(error),
                     moved: 'safe',
                     // Mesub's refusal is final for now; a silence is worth another try.
@@ -684,6 +694,7 @@ export function Manage({
         setView({ name: 'confirm' });
     }
 
+    const tooLate = action === 'resume' && !resumable(subscription);
     let screen: DialogScreen;
     if (view.name === 'signed-out') {
         screen = signedOutScreen({
@@ -747,11 +758,14 @@ export function Manage({
                             <dd title={payer}>{shortAddress(payer)}</dd>
                         </div>
                     </dl>
-                    <button type="button" data-mesub-submit="" onClick={() => void start()}>
-                        {words.go}
-                    </button>
+                    {/* Too late to resume, the window left open: nothing to sign any more. */}
+                    {tooLate ? null : (
+                        <button type="button" data-mesub-submit="" onClick={() => void start()}>
+                            {words.go}
+                        </button>
+                    )}
                     <button type="button" data-mesub-cancel="" onClick={onClose}>
-                        {words.keep}
+                        {tooLate ? 'Done' : words.keep}
                     </button>
                 </>
             ),

@@ -51,10 +51,22 @@ export const inTrial = (row: Row, now = Date.now()): boolean =>
  * that ended unpaid, where coming back is a new checkout with a payment due,
  * and one the merchant stopped, who alone can let them back in.
  */
-export const notResumable = (
+const notResumable = (
     row: Row & Pick<MesubSubscription, 'stop_reason'>,
     now = Date.now(),
 ): boolean => row.stop_reason === 'merchant' || (neverPaid(row) && !inTrial(row, now));
+
+/**
+ * Whether a cancellation can be taken back now. The server's date decides; one
+ * that does not serve it (absent, not null) leaves it to `notResumable`.
+ */
+export function resumable(
+    row: Row & Pick<MesubSubscription, 'stop_reason' | 'resume_until'>,
+    now = Date.now(),
+): boolean {
+    if (row.resume_until === undefined) return !notResumable(row, now);
+    return row.stop_reason !== 'merchant' && Date.parse(row.resume_until ?? '') > now;
+}
 
 /**
  * Past its trial's end: the first charge may have been taken since the row was
@@ -76,17 +88,21 @@ export const firstChargeOf = (row: Dated): string | null =>
 /** setTimeout overflows past 24 days: nobody keeps the page open that long. */
 const LONGEST_WAIT_MS = 2_000_000_000;
 
-/** Draws the screen again when the trial ends: what it promised stops being true then. */
-export function useTrialEnd(row: Pick<MesubSubscription, 'trial_ends_at'>): void {
-    const [, setPassed] = useState(false);
-    const end = Date.parse(row.trial_ends_at ?? '');
+/** Draws the screen again as the trial ends, and as the time to resume runs out. */
+export function useDatesPassing(
+    row: Pick<MesubSubscription, 'trial_ends_at' | 'resume_until'>,
+): void {
+    const [passed, setPassed] = useState(0);
+    const { trial_ends_at: trialEnd, resume_until: resumeEnd } = row;
 
     useEffect(() => {
-        const wait = end - Date.now();
-        if (!(wait > 0 && wait < LONGEST_WAIT_MS)) return;
-        const timer = setTimeout(() => setPassed(true), wait + 50);
+        const waits = [trialEnd, resumeEnd]
+            .map((date) => Date.parse(date ?? '') - Date.now())
+            .filter((wait) => wait > 0 && wait < LONGEST_WAIT_MS);
+        if (waits.length === 0) return;
+        const timer = setTimeout(() => setPassed(passed + 1), Math.min(...waits) + 50);
         return () => clearTimeout(timer);
-    }, [end]);
+    }, [trialEnd, resumeEnd, passed]);
 }
 
 const count = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`;
@@ -107,6 +123,8 @@ export const TRIAL = {
         days === 1
             ? 'Cancel anytime before it ends and nothing is charged.'
             : `Cancel anytime before day ${days} and nothing is charged.`,
+    /** On the plan's screen only: the wallet is not known yet, and one that comes back has no trial. */
+    newOnly: 'For new subscribers',
     /** The plan has a trial and this checkout does not: said, as the first payment is now. */
     notThisTime: 'This checkout has no free trial: the first payment is taken now.',
 
@@ -162,13 +180,19 @@ export const TRIAL = {
 } as const;
 
 /**
- * A subscription its merchant stopped, trial or not. Mesub charges it no more,
+ * A subscription its merchant stopped, trial or not, or one Mesub stopped as it
+ * was resumed too late (`trial_over`). Mesub charges it no more,
  * but only the chain binds the plan's owner: they can pull once each period
  * until a cancel, and a cancel takes effect when the period on Solana ends.
  */
-export const MERCHANT_STOP = {
+export const STOPPED = {
     note: (access: string) =>
         `Stopped by the merchant, and ${access}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
+    /** Resumed from the wallet itself after the trial's end: nobody signed terms for a payment. */
+    trialOver: (access: boolean) =>
+        `Stopped: you resumed it after its free trial had ended, so ${
+            access ? '' : 'it gives no access and '
+        }Mesub charges nothing. The plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends. To come back, subscribe again: the first payment is then taken right away.`,
     refused: (merchant: string) =>
         `${merchant} stopped this subscription. Contact them to subscribe again.`,
     cancelledNote:
@@ -178,6 +202,23 @@ export const MERCHANT_STOP = {
     cancelled: (until: string | null) =>
         `${until ? `You keep access until ${until}. ` : ''}The plan's owner could still charge it until its current period on Solana ends.`,
 } as const;
+
+/** A cancellation whose server says until when it can be resumed (`resume_until`). */
+export const RESUME = {
+    note: (until: string | null, trial: boolean) =>
+        `${trial ? 'Cancelled during the free trial: nothing is charged.' : 'Cancelled.'} ${
+            until ? `Resume before ${until} to keep the subscription.` : 'Resume it to keep it.'
+        }`,
+    /** Too late to resume. Access can still run: its date is told when it does. */
+    late: (access: string | null, trial = false) =>
+        `${trial ? 'Cancelled during the free trial: nothing is charged.' : 'Cancelled.'} It can no longer be resumed${
+            access ? `, and you keep access until ${access}` : ''
+        }.`,
+} as const;
+
+/** Stopped with its account still good on Solana: Mesub is done with it, the chain is not. */
+export const stillOpen = (row: Pick<MesubSubscription, 'stop_reason'>): boolean =>
+    row.stop_reason === 'merchant' || row.stop_reason === 'trial_over';
 
 /** Under a trial that runs: until when it is free, and what cancelling does. */
 export function trialNote(row: MesubSubscription): string {
@@ -218,7 +259,7 @@ export function checkoutRefusal(code: string | null, merchant: string): Checkout
         case 'stopped_by_merchant':
             return {
                 title: 'Cannot subscribe',
-                message: MERCHANT_STOP.refused(merchant),
+                message: STOPPED.refused(merchant),
                 broken: false,
             };
         default:

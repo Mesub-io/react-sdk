@@ -41,6 +41,8 @@ interface Pending {
     resolve(result: MesubSubscription | null): void;
     // What the dialog settled on, handed over when it closes.
     result: MesubSubscription | null;
+    // What opened it: an earlier dialog's late answer is not its result.
+    request: Open['request'];
 }
 
 /** Says where the merchant's routes are, and renders the one dialog the hooks open. */
@@ -92,7 +94,7 @@ export function MesubProvider({
         const promise = new Promise<MesubSubscription | null>((done) => {
             resolve = done;
         });
-        pending.current = { promise, resolve, result: null };
+        pending.current = { promise, resolve, result: null, request: next.request };
         setOpen(next);
         return promise;
     }, []);
@@ -106,10 +108,14 @@ export function MesubProvider({
         [start],
     );
 
-    const settled = useCallback((subscription: MesubSubscription | null) => {
-        if (pending.current && subscription) pending.current.result = subscription;
-        setRevision((current) => current + 1);
-    }, []);
+    const settled = useCallback(
+        (request: Open['request'], subscription: MesubSubscription | null) => {
+            const waiting = pending.current;
+            if (subscription && waiting?.request === request) waiting.result = subscription;
+            setRevision((current) => current + 1);
+        },
+        [],
+    );
 
     const close = useCallback(() => {
         pending.current?.resolve(pending.current.result);
@@ -156,10 +162,10 @@ export function MesubProvider({
                     plan={open.request.plan}
                     onState={open.request.onState}
                     onSubscribed={(subscription, signature) => {
-                        settled(subscription);
+                        settled(open.request, subscription);
                         open.request.onSubscribed(subscription, signature);
                     }}
-                    onChanged={() => settled(null)}
+                    onChanged={() => settled(open.request, null)}
                     onClose={close}
                 />
             ) : null}
@@ -171,7 +177,7 @@ export function MesubProvider({
                 <Manage
                     subscription={open.request.subscription}
                     action={open.request.action}
-                    onChanged={settled}
+                    onChanged={(changed) => settled(open.request, changed)}
                     onClose={close}
                 />
             ) : null}

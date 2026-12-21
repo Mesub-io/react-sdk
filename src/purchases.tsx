@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type HTMLAttributes } from 'react';
+import { useCallback, useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { routeMissing, signedOut } from './api';
 import { offerPrice } from './buy-button';
 import { useMesubInternal } from './context';
@@ -25,14 +25,19 @@ export function usePurchases(enabled = true): UsePurchasesResult {
     const [hasMore, setHasMore] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    // The latest read wins: an older answer arriving late, another customer's maybe, is dropped.
+    const latest = useRef(0);
     const read = useCallback(async () => {
+        const id = ++latest.current;
         try {
             const list = await api.purchases();
+            if (id !== latest.current) return;
             setPurchases(list.purchases);
             setHasMore(list.has_more);
             setError(null);
             setState('ready');
         } catch (failure) {
+            if (id !== latest.current) return;
             setPurchases([]);
             if (signedOut(failure)) setState('signed-out');
             else if (routeMissing(failure)) setState('unsupported');

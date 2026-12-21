@@ -27,7 +27,7 @@ import {
     TRIAL,
     trialNote,
 } from './trial';
-import type { MesubAction, MesubPlan, MesubSubscription } from './types';
+import type { MesubAction, MesubPlan, MesubSubscription, MesubSubscriptionList } from './types';
 
 /** A subscription the customer holds, with what it allows now. */
 export interface MesubHeldSubscription extends MesubSubscription {
@@ -156,6 +156,9 @@ export function payableOf(row: MesubSubscription, now: number): boolean {
 /** Said under a list the server cut short. */
 export const MORE_NOT_LISTED = 'Only your most recent subscriptions are listed here.';
 
+/** When the list is read again after a Pay now: the pull is queued, then lands on Solana. */
+const PAID_READS_MS = [5_000, 15_000, 30_000, 60_000];
+
 export const PAY_NOW_SENT = 'Payment sent. It shows here once the network confirms it.';
 
 /** Why paying now was refused, as the canonical table words it; Mesub's own message otherwise. */
@@ -206,16 +209,20 @@ export function useSubscriptions(): UseSubscriptionsResult {
         };
     }, []);
 
+    const show = useCallback((served: MesubSubscriptionList) => {
+        setRows(served.subscriptions.filter((row) => HELD.has(row.status)));
+        setHasMore(served.has_more);
+        setNow(Date.now());
+        setError(null);
+        setState('ready');
+    }, []);
+
     const reload = useCallback(async () => {
         const id = ++read.current;
         try {
             const served = await api.subscriptions();
             if (!alive.current || id !== read.current) return;
-            setRows(served.subscriptions.filter((row) => HELD.has(row.status)));
-            setHasMore(served.has_more);
-            setNow(Date.now());
-            setError(null);
-            setState('ready');
+            show(served);
         } catch (failure) {
             if (!alive.current || id !== read.current) return;
             if (signedOut(failure)) {
@@ -230,7 +237,21 @@ export function useSubscriptions(): UseSubscriptionsResult {
             );
             setState('error');
         }
-    }, [api]);
+    }, [api, show]);
+
+    /** Read behind the list on screen: one that fails leaves it as it is. */
+    const refresh = useCallback(async () => {
+        const id = read.current;
+        const served = await api.subscriptions().catch(() => null);
+        // A read asked for since says more, and is not dropped for this one.
+        if (!served || !alive.current || id !== read.current) return;
+        read.current++;
+        show(served);
+    }, [api, show]);
+
+    // The reads still to come after a Pay now: none for a list that is gone, or another customer's.
+    const later = useRef<ReturnType<typeof setTimeout>[]>([]);
+    useEffect(() => () => later.current.splice(0).forEach(clearTimeout), [api]);
 
     // On mount, and each time a subscription was made or changed through the widget.
     useEffect(() => {
@@ -280,17 +301,31 @@ export function useSubscriptions(): UseSubscriptionsResult {
                 await api.payNow(id);
             } catch (failure) {
                 const wait = busyFor(failure);
+                // Paid meanwhile: the list says it.
+                if (
+                    failure instanceof MesubClientError &&
+                    failure.code === 'subscription_not_late'
+                ) {
+                    void refresh();
+                }
                 return {
                     ok: false,
                     message: payNowRefusal(failure),
                     ...(wait === null ? {} : { retryAfter: wait }),
                 };
             }
-            // Still late until the pull lands: read again for what it says now.
-            void reload();
+            // Still late until the pull lands, in seconds or so: read until the list says it.
+            void refresh();
+            later.current.splice(0).forEach(clearTimeout);
+            later.current = PAID_READS_MS.map((wait) =>
+                setTimeout(() => {
+                    const row = latest.current.find((each) => each.id === id);
+                    if (row?.status === 'unpaid') void refresh();
+                }, wait),
+            );
             return { ok: true, message: PAY_NOW_SENT };
         },
-        [api, reload],
+        [api, refresh],
     );
 
     return { state, subscriptions, hasMore, error, reload, payNow, manage };

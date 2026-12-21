@@ -107,6 +107,8 @@
 /* ---------------------------------------------------------------- dialog */
 
 [data-mesub-dialog] {
+  /* inherited from body, which a window of the page's own (Radix, shadcn/ui) turns off */
+  pointer-events: auto;
   box-sizing: border-box;
   inline-size: min(400px, calc(100vw - 32px));
   max-inline-size: none;

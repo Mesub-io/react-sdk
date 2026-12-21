@@ -29,17 +29,27 @@ export interface UseSubscribeResult {
     subscribe(): Promise<MesubSubscription | null>;
 }
 
+/** What a plan's button shows, and of which plan. */
+interface Held {
+    plan: string;
+    state: SubscribeState;
+    subscription: MesubSubscription | null;
+    signature: string | null;
+}
+
+const NOTHING: Omit<Held, 'plan'> = { state: 'idle', subscription: null, signature: null };
+
 /** The subscribe flow, for a button of your own: `subscribe()` opens the Mesub checkout. */
 export function useSubscribe(plan: string, options: UseSubscribeOptions = {}): UseSubscribeResult {
     const { subscribe: open } = useMesubInternal();
 
-    const [state, setState] = useState<SubscribeState>('idle');
-    const [subscription, setSubscription] = useState<MesubSubscription | null>(null);
-    const [signature, setSignature] = useState<string | null>(null);
+    const [held, setHeld] = useState<Held>({ ...NOTHING, plan });
+    // Another plan: what the one before came to is not its own.
+    const { state, subscription, signature } = held.plan === plan ? held : NOTHING;
 
-    // Read at call time: the latest render's callback, without a new `subscribe`.
-    const latest = useRef(options);
-    latest.current = options;
+    // Read at call time: the latest render's callback and plan, without a new `subscribe`.
+    const latest = useRef({ options, plan });
+    latest.current = { options, plan };
     const alive = useRef(true);
     useEffect(() => {
         alive.current = true;
@@ -49,23 +59,25 @@ export function useSubscribe(plan: string, options: UseSubscribeOptions = {}): U
     }, []);
 
     const subscribe = useCallback(async (): Promise<MesubSubscription | null> => {
-        let done = false;
+        // Of this plan only, while the button is still about it.
+        const update = (next: (now: Omit<Held, 'plan'>) => Partial<Held>) => {
+            if (!alive.current || latest.current.plan !== plan) return;
+            setHeld((now) => {
+                const own = now.plan === plan ? now : NOTHING;
+                return { ...own, ...next(own), plan };
+            });
+        };
         const result = await open({
             plan,
-            onState: (next) => alive.current && setState(next),
-            onSubscribed: (confirmed, paid) => {
-                done = true;
-                if (alive.current) {
-                    setSubscription(confirmed);
-                    setSignature(paid);
-                    // It may land after the dialog was closed: the button says so all the same.
-                    setState('subscribed');
-                }
-                latest.current.onSubscribed?.(confirmed);
+            onState: (state) => update(() => ({ state })),
+            onSubscribed: (subscription, signature) => {
+                // It may land after the dialog was closed: the button says so all the same.
+                update(() => ({ state: 'subscribed', subscription, signature }));
+                latest.current.options.onSubscribed?.(subscription);
             },
         });
-        // Closed before the end: back to where it was.
-        if (alive.current) setState(done ? 'subscribed' : 'idle');
+        // Closed before the end: back to where it was. An earlier window's payment may have landed.
+        update((now) => ({ state: now.subscription ? 'subscribed' : 'idle' }));
         return result;
     }, [open, plan]);
 

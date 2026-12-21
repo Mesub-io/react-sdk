@@ -552,7 +552,7 @@ describe('a trial in the list and in Manage', () => {
         });
 
         it.each([
-            [false, 'Your free trial has ended, and your access with it.'],
+            [false, 'Your free trial has ended, and this subscription gives no access.'],
             [true, 'Your free trial has ended.'],
         ])(
             'promises nothing when the cancel comes back unpaid, access %s',
@@ -818,7 +818,9 @@ describe('a trial in the list and in Manage', () => {
         expect(noteOf({ ...open, ...held })).toContain(
             `Stopped by the merchant, and you keep access until ${moment(open.access_until)}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
         );
-        expect(noteOf({ ...open, ...held, access: false })).toContain('your access has ended');
+        expect(noteOf({ ...open, ...held, access: false })).toContain(
+            'this subscription no longer gives access',
+        );
         // Cancelled, its account still open: the plan's owner can pull until the period ends.
         const cancelled = noteOf({ ...open, ...held, status: 'cancelled', action: null });
         expect(cancelled).toContain(

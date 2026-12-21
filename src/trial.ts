@@ -187,7 +187,7 @@ export const TRIAL = {
     cancelledLate: (access: boolean) =>
         access
             ? 'Your free trial has ended.'
-            : 'Your free trial has ended, and your access with it.',
+            : 'Your free trial has ended, and this subscription gives no access.',
     resuming: (until: string | null, planEnds: boolean) =>
         !until
             ? 'Your free trial goes on, with the first charge when it ends.'

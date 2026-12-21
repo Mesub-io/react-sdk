@@ -170,13 +170,14 @@ function unsettled(action: MesubAction, settled: Settled): Failure {
  */
 const LATE = {
     cancelling: (access: boolean) =>
-        `${access ? 'Your access ends now' : 'It stops now'}, and Mesub will not collect the missed payment. You can close it once the current period ends.`,
-    cancelled: 'Your access has ended, and Mesub will not collect the missed payment.',
+        `${access ? 'This subscription stops giving access now' : 'It stops now'}, and Mesub will not collect the missed payment. You can close it once the current period ends.`,
+    cancelled:
+        'This subscription no longer gives access, and Mesub will not collect the missed payment.',
 };
 
 /** Cancelling between two periods: true whether the next one was paid meanwhile or not. */
 const PERIOD_OVER =
-    'The period you paid for has ended, so your access may stop now. Nothing more is charged.';
+    'The period you paid for has ended, so this subscription may stop giving access now. Nothing more is charged.';
 
 /** What the action does, before anything is signed. */
 function consequence(

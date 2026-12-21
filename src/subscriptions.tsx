@@ -390,17 +390,23 @@ export function closeFrom(row: MesubHeldSubscription): string | null {
     return moment(new Date(closesAt(row)).toISOString());
 }
 
+/**
+ * A row knows its own subscription, not what else the customer holds: a lifetime purchase
+ * lets them in all the same. So access is only ever said over of this subscription.
+ */
+const NO_ACCESS = 'this subscription no longer gives access';
+
 /** Why it stopped, by `stop_reason`, in the words the subscriber reads. */
 function stoppedNote(row: MesubHeldSubscription): string {
     const open =
         "Its subscription account stays open on your wallet, so the plan's owner could still charge it: cancel it if you are not coming back.";
     switch (row.stop_reason) {
         case 'out_of_retries':
-            return `Stopped: every retry of the missed payment failed, and your access has ended. ${open}`;
+            return `Stopped: every retry of the missed payment failed, and ${NO_ACCESS}. ${open}`;
         case 'retry_deadline_passed':
-            return `Stopped: the missed payment was not paid by the date to pay by, and your access has ended. ${open}`;
+            return `Stopped: the missed payment was not paid by the date to pay by, and ${NO_ACCESS}. ${open}`;
         case 'authority_closed':
-            return `Stopped: your wallet's approval for this token was closed for good, so no payment can go through any more, and your access has ended.${
+            return `Stopped: your wallet's approval for this token was closed for good, so no payment can go through any more, and ${NO_ACCESS}.${
                 row.action === 'close'
                     ? ` ${DEPOSIT.closeNow(row.deposit)}`
                     : row.action === 'cancel'
@@ -414,7 +420,7 @@ function stoppedNote(row: MesubHeldSubscription): string {
                 ? `you keep access until ${until}`
                 : row.access
                   ? 'you keep access for now'
-                  : 'your access has ended';
+                  : NO_ACCESS;
             return STOPPED.note(access);
         }
         case 'trial_over':
@@ -431,13 +437,13 @@ export function noteOf(row: MesubHeldSubscription): string | null {
         return TRIAL.ended;
     }
     if (parked(row)) {
-        return `Parked: nothing is charged while it is.${row.access ? '' : ' Your access is off.'}`;
+        return `Parked: nothing is charged while it is.${row.access ? '' : ' It gives no access.'}`;
     }
     // Never whose cause it is: the merchant's setup is not the subscriber's to read.
     if (row.blocked_since && ['trialing', 'active', 'unpaid'].includes(row.status)) {
         const until = moment(row.access_until);
         const access = !row.access
-            ? ', but your access is off until they start again'
+            ? ', but this subscription gives no access until they start again'
             : until
               ? `, and your access runs until ${until}`
               : '';
@@ -456,7 +462,7 @@ export function noteOf(row: MesubHeldSubscription): string | null {
             return 'The last payment did not go through. Add funds to the wallet, then pay now, with nothing to sign; otherwise Mesub tries again at the next try.';
         }
         return row.retry_deadline
-            ? 'The last payment did not go through, so access is off. Add funds to the wallet, then pay now, with nothing to sign, before the date to pay by.'
+            ? 'The last payment did not go through, so this subscription gives no access. Add funds to the wallet, then pay now, with nothing to sign, before the date to pay by.'
             : 'The last payment did not go through. Add funds to the wallet, then pay now.';
     }
     if (row.status === 'cancelled') {
@@ -478,11 +484,11 @@ export function noteOf(row: MesubHeldSubscription): string | null {
         }
         // Paid up, and its access over before Solana's own period is.
         if (!row.access && row.payment_status === 'paid') {
-            return `Cancelled, and your access has ended. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+            return `Cancelled, and ${NO_ACCESS}. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
         }
         // Cancelled with a payment missed: no resume, and the payment is not collected.
         if (!row.access) {
-            return `Cancelled. Your last payment was missed, so you have no access, and Mesub will not collect it. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
+            return `Cancelled. Your last payment was missed, so this subscription gives no access, and Mesub will not collect that payment. ${DEPOSIT.closeOnceEnded(row.deposit)}`;
         }
         return 'Cancelled. Resume before the end to keep it.';
     }

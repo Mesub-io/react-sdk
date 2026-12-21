@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { ManageButton, ManageSubscriptions, MesubProvider, type MesubSubscription } from '../src';
 import { pickSubscription } from '../src/detail-logic';
 import { moment } from '../src/format';
+import { noteOf } from '../src/subscriptions';
 import {
     bodies,
     ENDPOINT,
@@ -52,7 +53,7 @@ describe('cancelling between two periods', () => {
         fireEvent.click(within(await card()).getByRole('button', { name: 'Cancel' }));
 
         expect(said()).toContain(
-            'The period you paid for has ended, so your access may stop now. Nothing more is charged.',
+            'The period you paid for has ended, so this subscription may stop giving access now. Nothing more is charged.',
         );
         expect(said()).not.toContain('You keep access');
     });
@@ -88,7 +89,7 @@ describe('a parked one', () => {
 
     it.each([
         [true, 'Parked: nothing is charged while it is.'],
-        [false, 'Parked: nothing is charged while it is. Your access is off.'],
+        [false, 'Parked: nothing is charged while it is. It gives no access.'],
     ])('says whether access is on: %s', async (access, note) => {
         list([subscription({ paused: true, access })]);
         const item = await card();
@@ -97,10 +98,10 @@ describe('a parked one', () => {
     });
 });
 
-it('says that access is off while payments are on hold past it', async () => {
+it('says that it gives no access while payments are on hold past it', async () => {
     list([subscription({ blocked_since: iso(-9), access: false, access_until: null })]);
     expect((await card()).textContent).toContain(
-        'Payments are on hold for now. There is nothing for you to do, but your access is off until they start again.',
+        'Payments are on hold for now. There is nothing for you to do, but this subscription gives no access until they start again.',
     );
 });
 
@@ -110,7 +111,7 @@ describe('a cancellation whose access is over', () => {
     it('speaks of no missed payment to who paid them all', async () => {
         list([subscription({ ...over, payment_status: 'paid', closable: false })]);
         const { textContent } = await card();
-        expect(textContent).toContain('Cancelled, and your access has ended.');
+        expect(textContent).toContain('Cancelled, and this subscription no longer gives access.');
         expect(textContent).not.toContain('missed');
     });
 
@@ -185,4 +186,27 @@ it('reads the list again when the action was done elsewhere', async () => {
     await waitFor(async () => expect(within(await card()).getByText('Cancelled')).toBeTruthy());
     expect(made(fetch).filter((call) => call === 'GET /subscriptions')).toHaveLength(2);
     expect(bodies(fetch, 'POST /subscriptions/sub_1/cancel')).toHaveLength(1);
+});
+
+describe('one that gives no access, to a customer a purchase may let in', () => {
+    const over: [string, Partial<MesubSubscription>][] = [
+        ...['out_of_retries', 'retry_deadline_passed', 'authority_closed', 'merchant'].map(
+            (stop_reason): [string, Partial<MesubSubscription>] => [
+                `stopped, ${stop_reason}`,
+                { status: 'stopped', stop_reason: stop_reason as never },
+            ],
+        ),
+        ['parked', { paused: true }],
+        ['on hold', { blocked_since: iso(-1) }],
+        ['late', { status: 'unpaid', payment_status: 'late', retry_deadline: iso(1) }],
+        ['cancelled, paid up', { status: 'cancelled', payment_status: 'paid' }],
+        ['cancelled, a payment missed', { status: 'cancelled', payment_status: 'late' }],
+    ];
+
+    it.each(over)('speaks of the subscription only: %s', (_, state) => {
+        const row = { ...subscription({ access: false, ...state }), action: null, payable: false };
+        const note = noteOf(row);
+        expect(note).toMatch(/(this subscription|it) (no longer gives|gives no) access/i);
+        expect(note).not.toMatch(/your access|you have no access|access is off/i);
+    });
 });

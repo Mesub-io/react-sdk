@@ -299,7 +299,7 @@ describe('the list', () => {
             expect(within(held).getByText('Close from')).toBeTruthy();
             expect(held.querySelector('[data-mesub-subscription-note]')!.textContent).toMatch(
                 // No `deposit` served: an older server, where the wallet paid every one.
-                /Mesub will not collect it\. Close it once it ends to get its deposit back\.$/,
+                /Mesub will not collect that payment\. Close it once it ends to get its deposit back\.$/,
             );
         });
 
@@ -563,7 +563,10 @@ describe('cancel, resume, close: the wallet signs and sends, the server confirms
     });
 
     it.each([
-        [true, 'Your access ends now, and Mesub will not collect the missed payment.'],
+        [
+            true,
+            'This subscription stops giving access now, and Mesub will not collect the missed payment.',
+        ],
         [false, 'It stops now, and Mesub will not collect the missed payment.'],
     ])('keeps no access on a late one cancelled, access %s before', async (access, words) => {
         // Still open while Mesub retries: its date is not one a cancel keeps.
@@ -583,7 +586,7 @@ describe('cancel, resume, close: the wallet signs and sends, the server confirms
         fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel subscription' }));
         await within(dialog).findByRole('heading', { name: 'Subscription cancelled' });
         expect(dialog.textContent).toContain(
-            'Your access has ended, and Mesub will not collect the missed payment.',
+            'This subscription no longer gives access, and Mesub will not collect the missed payment.',
         );
         expect(dialog.textContent).not.toContain('You keep access');
     });
@@ -2259,7 +2262,7 @@ describe('what a card says under its dates', () => {
         // Free (Mesub-io/backend#343): no try of Mesub's, a date to pay by.
         [
             { status: 'unpaid', next_retry_at: null, retry_deadline: '2026-10-05T00:00:00.000Z' },
-            /access is off\. Add funds to the wallet, then pay now, with nothing to sign, before the date to pay by\.$/,
+            /this subscription gives no access\. Add funds to the wallet, then pay now, with nothing to sign, before the date to pay by\.$/,
         ],
         [{ status: 'unpaid', late_reason: 'insufficient_balance' }, /Add funds to the wallet/],
         // One this version does not know: read as no reason.
@@ -2288,7 +2291,7 @@ describe('what a card says under its dates', () => {
         ],
         [
             { status: 'stopped', stop_reason: 'authority_closed' },
-            /^Stopped: your wallet's approval for this token was closed for good.*access has ended\.$/,
+            /^Stopped: your wallet's approval for this token was closed for good.*this subscription no longer gives access\.$/,
         ],
         // One this version does not know: read as no reason.
         [{ status: 'stopped', stop_reason: 'something_new' }, /^Stopped after missed payments/],

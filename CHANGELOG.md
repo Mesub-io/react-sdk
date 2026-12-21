@@ -66,10 +66,12 @@ those of Mesub-io/react-sdk.
   cancelled.
 - After Pay now, the list is read again for a minute, and shows the payment.
 - Cancelling once the paid period is over promises no date of access. A parked
-  subscription that was cancelled says so, a card says when access is off, and a
+  subscription that was cancelled says so, a card says when it gives no access, and a
   cancelled one that was paid up speaks of no missed payment.
 - One stopped for good whose deposit Mesub paid offers Cancel, the only way to
   close it and subscribe again.
+- A subscription that is stopped, cancelled, late or on hold says that it gives no
+  access, not that the customer has none: a lifetime purchase may let them in.
 - An action already done elsewhere reads the list again; `manage(id)` answers for
   that subscription only; a late answer to a list, or to a Pay now, made with an earlier `fetch` is dropped.
 - The README's `fetch` example is kept in `useCallback`: written in place, it had

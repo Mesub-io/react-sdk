@@ -91,7 +91,8 @@ export const TRIAL = {
               : `Free trial until ${until}.`,
     cancelledNote:
         'Cancelled during the free trial: nothing is charged. Resume before it ends to keep the subscription.',
-    overNote: 'Cancelled. Your free trial is over, and nothing more is charged.',
+    overNote:
+        'Cancelled. Your free trial is over, and nothing is charged. To come back, subscribe again: the first payment is then taken right away.',
 
     /** The cancel and resume dialogs. */
     cancelling: (until: string | null) =>
@@ -109,29 +110,40 @@ export function trialNote(row: MesubSubscription): string {
     return TRIAL.note(moment(row.trial_ends_at), row.next_charge_at !== null);
 }
 
-/** What a refused checkout with a trial comes to, for the person at the screen. */
-export interface TrialRefusal {
+/** What a refused checkout comes to, for the person at the screen. */
+export interface CheckoutRefusal {
     title: string;
     message: string;
+    /** The merchant's own setup is at fault: its developer has something to fix. */
+    broken: boolean;
 }
 
 /**
- * The trial's own refusals in the subscriber's words: they cannot update a
- * package nor pick another length, only ask the merchant. Null for any other
+ * The refusals only the merchant can lift, in the subscriber's words: they
+ * cannot update a package, pick another length, nor reopen what the merchant
+ * stopped (`stopped_by_merchant`, trial or not). Null for any other
  * code. Mesub's words, for the developer, stay on the error.
  */
-export function trialRefusal(code: string | null, merchant: string): TrialRefusal | null {
+export function checkoutRefusal(code: string | null, merchant: string): CheckoutRefusal | null {
     switch (code) {
         case 'trial_client_outdated':
         case 'trial_length_unavailable':
             return {
                 title: 'Cannot start the free trial',
                 message: `This app cannot start this free trial right now. Contact ${merchant} to get it.`,
+                broken: true,
             };
         case 'trial_not_available':
             return {
                 title: 'No free trial here',
                 message: `The free trial is for new subscribers, and this wallet already subscribed to this plan. Contact ${merchant} to subscribe without it.`,
+                broken: true,
+            };
+        case 'stopped_by_merchant':
+            return {
+                title: 'Cannot subscribe',
+                message: `${merchant} stopped this subscription. Contact them to subscribe again.`,
+                broken: false,
             };
         default:
             return null;

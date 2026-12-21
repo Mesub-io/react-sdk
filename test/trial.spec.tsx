@@ -9,7 +9,7 @@ import {
 } from '../src';
 import { moment } from '../src/format';
 import { noteOf } from '../src/subscriptions';
-import { cadenceOf, firstChargeAt, termsCadence, trialDays, trialRefusal } from '../src/trial';
+import { cadenceOf, firstChargeAt, termsCadence, trialDays, checkoutRefusal } from '../src/trial';
 import type { PreparedSubscription } from '../src/types';
 import {
     bodies,
@@ -382,9 +382,32 @@ describe('a trial Mesub refuses', () => {
         },
     );
 
+    it('sends the subscriber the merchant stopped back to the merchant, with or without a trial', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        setup({
+            served: plan,
+            overrides: {
+                'POST /subscriptions': () =>
+                    refusal(409, 'stopped_by_merchant', 'Send reopen: true from your server.'),
+            },
+        });
+        await press('Continue with a wallet');
+        await press(/Fake Wallet/);
+
+        await heading('Cannot subscribe');
+        expect(screen.getByRole('alert').textContent).toBe(
+            'Fraise stopped this subscription. Contact them to subscribe again.',
+        );
+        expect(said()).toContain('Nothing was charged.');
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+        // A decision of the merchant's, not a setup to fix.
+        expect(logged).not.toHaveBeenCalled();
+        logged.mockRestore();
+    });
+
     it('leaves every other refusal in the words of Mesub', () => {
-        expect(trialRefusal('already_subscribed', 'Fraise')).toBeNull();
-        expect(trialRefusal(null, 'Fraise')).toBeNull();
+        expect(checkoutRefusal('already_subscribed', 'Fraise')).toBeNull();
+        expect(checkoutRefusal(null, 'Fraise')).toBeNull();
     });
 });
 
@@ -439,6 +462,7 @@ describe('a trial in the list and in Manage', () => {
             item.getByText(`Free trial until ${until}. Cancel before then and nothing is charged.`),
         ).toBeTruthy();
         expect(await item.findByText('every 30 days')).toBeTruthy();
+        expect(item.getByText('Pays from')).toBeTruthy();
 
         fireEvent.click(item.getByRole('button', { name: 'Cancel' }));
         expect(said()).toContain(`You keep access until ${until}. Nothing is charged.`);
@@ -493,8 +517,13 @@ describe('a trial in the list and in Manage', () => {
         );
 
         expect(second!.textContent).toContain(
-            'Your free trial is over, and nothing more is charged.',
+            'Your free trial is over, and nothing is charged. To come back, subscribe again',
         );
+        // Nothing was paid from it, cancelled or not.
+        for (const each of [first!, second!]) {
+            expect(within(each).getByText('Pays from')).toBeTruthy();
+            expect(each.textContent).not.toContain('Paid from');
+        }
         expect(second!.textContent).not.toContain('missed');
         // Its period on Solana runs past its access: Close waits for Mesub's date.
         expect(second!.textContent).toContain(`Close from${moment(over.closable_from)}`);
@@ -509,7 +538,7 @@ describe('a trial in the list and in Manage', () => {
 
         await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
         expect(item.queryByRole('button')).toBeNull();
-        expect(item.getByText(/Your free trial is over, and nothing more is charged/)).toBeTruthy();
+        expect(item.getByText(/Your free trial is over, and nothing is charged/)).toBeTruthy();
     });
 
     it('offers no Resume on a cancellation the merchant had stopped', async () => {
@@ -532,6 +561,15 @@ describe('a trial in the list and in Manage', () => {
         await press('Resume subscription');
         await heading('Subscription resumed');
         expect(said()).toContain(`First charge ${moment(running.trial_ends_at)}.`);
+    });
+
+    it('says "Paid from" once a payment landed, after a trial as without one', async () => {
+        const paid = { current_period_start: iso(-1), trial_ends_at: iso(-1) };
+        list([trialing({ status: 'active', ...paid }), subscription({ id: 'sub_2' })]);
+
+        await screen.findByRole('list', { name: 'Your subscriptions' });
+        expect(screen.getAllByText('Paid from')).toHaveLength(2);
+        expect(screen.queryByText('Pays from')).toBeNull();
     });
 
     it('never guesses when a cancelled trial can be closed', async () => {

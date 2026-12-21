@@ -33,13 +33,13 @@ import {
     type WalletView,
 } from './screens';
 import {
+    checkoutRefusal,
     checkoutWords,
     firstChargeAt,
     notResumable,
     termsCadence,
     TRIAL,
     trialDays,
-    trialRefusal,
 } from './trial';
 import type { MesubPlan, MesubSubscription, PreparedSubscription } from './types';
 import {
@@ -248,11 +248,15 @@ function notPrepared(error: unknown, merchant: string): Failure {
     if (unreachable(error)) {
         return { ...base, title: 'No answer', message: messageOf(error), action: 'retry' };
     }
-    const trial = trialRefusal(error instanceof MesubClientError ? error.code : null, merchant);
-    if (trial) {
+    const refusal = checkoutRefusal(
+        error instanceof MesubClientError ? error.code : null,
+        merchant,
+    );
+    if (refusal) {
+        const { title, message, broken } = refusal;
         // The subscriber's words name no package to update: the developer reads it here.
-        console.error('[@mesub/react]', error);
-        return { ...base, ...trial, action: 'close' };
+        if (broken) console.error('[@mesub/react]', error);
+        return { ...base, title, message, action: 'close' };
     }
     const status = error instanceof MesubClientError ? error.status : null;
     if (status === 403) {

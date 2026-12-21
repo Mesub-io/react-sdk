@@ -91,8 +91,8 @@ export interface MesubSubscription {
     // Why a payment is late, on an `unpaid` one: insufficient_balance, approval_revoked,
     // authority_closed, or null. A newer one is read as null.
     late_reason: string | null;
-    // Why a `stopped` one stopped; null on any other status, and on one stopped before
-    // Mesub recorded why. Absent from an older server. A newer one is read as null.
+    // Why a `stopped` one stopped; null on one stopped before Mesub recorded why, and on any
+    // other status, but `merchant` is kept once cancelled: it cannot be resumed. Absent from an older server. A newer one is read as null.
     stop_reason?: MesubStopReason | null;
     // Whether it grants access now.
     access: boolean;

@@ -559,7 +559,8 @@ export function ManageSubscriptions({ onChanged, purchases, ...rest }: ManageSub
                                     </div>
                                 ) : null}
                                 <div data-mesub-row="">
-                                    <dt>Paid from</dt>
+                                    {/* Nothing left it yet on a trial. */}
+                                    <dt>{neverPaid(row) ? 'Pays from' : 'Paid from'}</dt>
                                     <dd title={row.wallet}>{shortAddress(row.wallet)}</dd>
                                 </div>
                             </dl>

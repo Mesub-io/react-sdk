@@ -25,7 +25,9 @@ those of Mesub-io/react-sdk.
   needs the routes of `@mesub/node` 0.3.0, which hand it on.
 - `trial_client_outdated`, `trial_not_available` and `trial_length_unavailable`
   are said in the subscriber's words, and logged in the console with Mesub's.
-- A subscription its merchant stopped says so, and until when access runs.
+- A subscription its merchant stopped says so, and until when access runs; it
+  cannot be resumed, even once cancelled, and subscribing again
+  (`stopped_by_merchant`) says to contact the merchant.
 
 ## 0.1.6 (2026-12-15)
 

@@ -71,7 +71,7 @@ those of Mesub-io/react-sdk.
 - One stopped for good whose deposit Mesub paid offers Cancel, the only way to
   close it and subscribe again.
 - An action already done elsewhere reads the list again; `manage(id)` answers for
-  that subscription only; a late answer to `usePurchases` is dropped.
+  that subscription only; a late answer to a list, or to a Pay now, made with an earlier `fetch` is dropped.
 - The README's `fetch` example is kept in `useCallback`: written in place, it had
   everything read again at each render.
 

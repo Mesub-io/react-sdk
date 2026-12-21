@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import type { MesubApi } from './api';
 import type { MesubAction, MesubPlan, MesubSubscription } from './types';
 import type { SolanaChain } from './wallet';
@@ -52,4 +52,21 @@ export function useMesubInternal(): MesubInternal {
     const value = useContext(MesubContext);
     if (!value) throw new Error('@mesub/react must be used inside <MesubProvider>');
     return value;
+}
+
+/**
+ * Whether an api is still the one on screen. A new one may be another customer's: what the one
+ * before answers late shows nothing and plans nothing, nor does it once the component is gone.
+ */
+export function useCurrentApi(): (api: MesubApi) => boolean {
+    const { api } = useMesubInternal();
+    const current = useRef<MesubApi | null>(api);
+    current.current = api;
+    useEffect(() => {
+        current.current = api;
+        return () => {
+            current.current = null;
+        };
+    }, [api]);
+    return useCallback((asked) => current.current === asked, []);
 }

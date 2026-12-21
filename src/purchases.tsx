@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { routeMissing, signedOut } from './api';
 import { offerPrice } from './buy-button';
-import { useMesubInternal } from './context';
+import { useCurrentApi, useMesubInternal } from './context';
 import { MesubClientError } from './errors';
 import { day, explorerUrl } from './format';
 import type { MesubPurchase } from './types';
@@ -27,17 +27,19 @@ export function usePurchases(enabled = true): UsePurchasesResult {
 
     // The latest read wins: an older answer arriving late, another customer's maybe, is dropped.
     const latest = useRef(0);
+    const isCurrent = useCurrentApi();
     const read = useCallback(async () => {
+        if (!isCurrent(api)) return;
         const id = ++latest.current;
         try {
             const list = await api.purchases();
-            if (id !== latest.current) return;
+            if (!isCurrent(api) || id !== latest.current) return;
             setPurchases(list.purchases);
             setHasMore(list.has_more);
             setError(null);
             setState('ready');
         } catch (failure) {
-            if (id !== latest.current) return;
+            if (!isCurrent(api) || id !== latest.current) return;
             setPurchases([]);
             if (signedOut(failure)) setState('signed-out');
             else if (routeMissing(failure)) setState('unsupported');
@@ -50,7 +52,7 @@ export function usePurchases(enabled = true): UsePurchasesResult {
                 setState('error');
             }
         }
-    }, [api]);
+    }, [api, isCurrent]);
 
     useEffect(() => {
         if (enabled) void read();

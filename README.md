@@ -100,7 +100,10 @@ every render.
 
 With a cookie, nothing tells the widget that somebody else signed in. If your
 page stays mounted then (an account switcher, a team picker), key the provider
-by the customer: `<MesubProvider key={customerId} endpoint="/api/mesub">`.
+by the customer: `<MesubProvider key={customerId} endpoint="/api/mesub">`. Do so
+with a token too. A new `fetch` alone reads the new customer's lists and drops
+the late answers of the one before, but a list stays until the next one is read,
+and a button that says "Subscribed", or an open window, stays as it was.
 
 ## Subscribe
 

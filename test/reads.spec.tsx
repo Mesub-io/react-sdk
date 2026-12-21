@@ -1,8 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import {
+    ManageButton,
     ManageSubscriptions,
     MesubProvider,
     MesubPurchases,
+    usePurchases,
     useSubscriptions,
     type MesubPurchase,
     type MesubSubscription,
@@ -166,4 +169,130 @@ it('keeps the purchases of who is signed in now, whichever answer comes last', a
 
     expect(screen.getByText("B's own")).toBeTruthy();
     expect(screen.queryByText("A's own")).toBeNull();
+});
+
+describe('the customer changes while a Pay now is on its way', () => {
+    const answers: [string, () => Response][] = [
+        ['sent', () => json(202, { subscription: late() })],
+        ['not late', () => refusal(409, 'subscription_not_late', 'It is not late.')],
+    ];
+
+    async function change(children: ReactNode, bList: Handler) {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        let answer!: (response: Response) => void;
+        const a = server({
+            'GET /plans/a': () => json(200, { ...plan, slug: 'a', name: "A's plan" }),
+            [LIST]: () => json(200, { subscriptions: [late({ plan: 'a' })] }),
+            'POST /subscriptions/sub_1/retry': () =>
+                new Promise<Response>((resolve) => (answer = resolve)),
+        });
+        const b = server({
+            'GET /plans/b': () => json(200, { ...plan, slug: 'b', name: "B's plan" }),
+            [LIST]: bList,
+        });
+        const site = (fetch: typeof a) => (
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                {children}
+            </MesubProvider>
+        );
+        const { rerender } = render(site(a));
+        const opener = screen.queryByRole('button', { name: 'Manage' });
+        if (opener) fireEvent.click(opener);
+        fireEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+        await waitFor(() => expect(made(a)).toContain('POST /subscriptions/sub_1/retry'));
+        await screen.findAllByText("A's plan");
+        const reads = made(a).filter((call) => call === LIST).length;
+        rerender(site(b));
+        return {
+            reply: (response: Response) => act(async () => answer(response)),
+            readsAsA: () => made(a).filter((call) => call === LIST).length - reads,
+        };
+    }
+    const ofB = () => json(200, { subscriptions: [late({ id: 'sub_b', plan: 'b' })] });
+
+    it.each(answers)(
+        'shows nothing of the one before, once theirs is read (%s)',
+        async (_, say) => {
+            const site = await change(<ManageSubscriptions />, ofB);
+            await screen.findByText("B's plan");
+            await site.reply(say());
+            await wait(100);
+            expect(screen.queryByText("A's plan")).toBeNull();
+
+            await wait(70_000);
+            expect(screen.getByText("B's plan")).toBeTruthy();
+            expect(screen.queryByText("A's plan")).toBeNull();
+            expect(site.readsAsA()).toBe(0);
+        },
+    );
+
+    it.each(answers)('nor when their own list is still on its way (%s)', async (_, say) => {
+        let list!: (response: Response) => void;
+        const site = await change(
+            <ManageSubscriptions />,
+            () => new Promise<Response>((resolve) => (list = resolve)),
+        );
+        await site.reply(say());
+        await act(async () => list(ofB()));
+        await wait(70_000);
+
+        expect(screen.getByText("B's plan")).toBeTruthy();
+        expect(screen.queryByText("A's plan")).toBeNull();
+        expect(site.readsAsA()).toBe(0);
+    });
+
+    it('nor under the button of their own subscription', async () => {
+        const site = await change(<ManageButton>Manage</ManageButton>, ofB);
+        await screen.findByRole('heading', { name: "B's plan" });
+        await site.reply(json(202, { subscription: late() }));
+        await wait(100);
+
+        expect(screen.getByRole('button', { name: 'Pay now' })).toHaveProperty('disabled', false);
+        expect(screen.queryByText(/Payment sent/)).toBeNull();
+    });
+
+    it('hands out no row of the one before when their own list cannot be read', async () => {
+        function Rows() {
+            const { state, subscriptions } = useSubscriptions();
+            return <output>{`${state}: ${subscriptions.map((row) => row.plan).join()}`}</output>;
+        }
+        await change(
+            <>
+                <ManageSubscriptions />
+                <Rows />
+            </>,
+            () => refusal(503, 'unavailable', 'Down.'),
+        );
+        expect(await screen.findByText('error:')).toBeTruthy();
+    });
+
+    it('lets a reload kept from before neither read nor drop the new one', async () => {
+        const kept: (() => Promise<void>)[] = [];
+        function Rows() {
+            const subscriptions = useSubscriptions();
+            const purchases = usePurchases();
+            kept.push(subscriptions.reload, purchases.reload);
+            return <output>{subscriptions.subscriptions.map((row) => row.plan).join()}</output>;
+        }
+        const as = (name: string) =>
+            server({
+                [LIST]: () => json(200, { subscriptions: [subscription({ plan: name })] }),
+                'GET /purchases': () => json(200, { purchases: [], has_more: false }),
+            });
+        const [a, b] = [as('a'), as('b')];
+        const site = (fetch: typeof a) => (
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <Rows />
+            </MesubProvider>
+        );
+        const { rerender } = render(site(a));
+        await screen.findByText('a');
+        const [list, bought] = kept;
+        const before = made(a).length;
+        rerender(site(b));
+        await act(async () => void (await Promise.all([list!(), bought!()])));
+
+        expect(await screen.findByText('b')).toBeTruthy();
+        expect(made(a)).toHaveLength(before);
+    });
 });

@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { DEPOSIT } from './deposit';
 import { busyFor, signedOut } from './api';
-import { useMesubInternal } from './context';
+import { useCurrentApi, useMesubInternal } from './context';
 import { MesubClientError } from './errors';
 import { briefPrice, day, moment, fit, shortAddress } from './format';
 import { MesubPurchases } from './purchases';
@@ -201,30 +201,31 @@ export function useSubscriptions(): UseSubscriptionsResult {
 
     // The latest read wins: an older answer arriving late is dropped.
     const read = useRef(0);
-    const alive = useRef(true);
-    useEffect(() => {
-        alive.current = true;
-        return () => {
-            alive.current = false;
-        };
-    }, []);
+    const isCurrent = useCurrentApi();
+    // Whose rows are held: a read that fails keeps them for that api only.
+    const shownFrom = useRef(api);
 
-    const show = useCallback((served: MesubSubscriptionList) => {
-        setRows(served.subscriptions.filter((row) => HELD.has(row.status)));
-        setHasMore(served.has_more);
-        setNow(Date.now());
-        setError(null);
-        setState('ready');
-    }, []);
+    const show = useCallback(
+        (served: MesubSubscriptionList) => {
+            shownFrom.current = api;
+            setRows(served.subscriptions.filter((row) => HELD.has(row.status)));
+            setHasMore(served.has_more);
+            setNow(Date.now());
+            setError(null);
+            setState('ready');
+        },
+        [api],
+    );
 
     const reload = useCallback(async () => {
+        if (!isCurrent(api)) return;
         const id = ++read.current;
         try {
             const served = await api.subscriptions();
-            if (!alive.current || id !== read.current) return;
+            if (!isCurrent(api) || id !== read.current) return;
             show(served);
         } catch (failure) {
-            if (!alive.current || id !== read.current) return;
+            if (!isCurrent(api) || id !== read.current) return;
             if (signedOut(failure)) {
                 setRows([]);
                 setHasMore(false);
@@ -232,22 +233,27 @@ export function useSubscriptions(): UseSubscriptionsResult {
                 setState('signed-out');
                 return;
             }
+            if (shownFrom.current !== api) {
+                setRows([]);
+                setHasMore(false);
+            }
             setError(
                 failure instanceof MesubClientError ? failure.message : 'Something went wrong.',
             );
             setState('error');
         }
-    }, [api, show]);
+    }, [api, isCurrent, show]);
 
     /** Read behind the list on screen: one that fails leaves it as it is. */
     const refresh = useCallback(async () => {
+        if (!isCurrent(api)) return;
         const id = read.current;
         const served = await api.subscriptions().catch(() => null);
         // A read asked for since says more, and is not dropped for this one.
-        if (!served || !alive.current || id !== read.current) return;
+        if (!served || !isCurrent(api) || id !== read.current) return;
         read.current++;
         show(served);
-    }, [api, show]);
+    }, [api, isCurrent, show]);
 
     // The reads still to come after a Pay now: none for a list that is gone, or another customer's.
     const later = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -315,17 +321,19 @@ export function useSubscriptions(): UseSubscriptionsResult {
                 };
             }
             // Still late until the pull lands, in seconds or so: read until the list says it.
-            void refresh();
-            later.current.splice(0).forEach(clearTimeout);
-            later.current = PAID_READS_MS.map((wait) =>
-                setTimeout(() => {
-                    const row = latest.current.find((each) => each.id === id);
-                    if (row?.status === 'unpaid') void refresh();
-                }, wait),
-            );
+            if (isCurrent(api)) {
+                void refresh();
+                later.current.splice(0).forEach(clearTimeout);
+                later.current = PAID_READS_MS.map((wait) =>
+                    setTimeout(() => {
+                        const row = latest.current.find((each) => each.id === id);
+                        if (row?.status === 'unpaid') void refresh();
+                    }, wait),
+                );
+            }
             return { ok: true, message: PAY_NOW_SENT };
         },
-        [api, refresh],
+        [api, isCurrent, refresh],
     );
 
     return { state, subscriptions, hasMore, error, reload, payNow, manage };

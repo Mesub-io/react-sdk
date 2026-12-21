@@ -1,6 +1,6 @@
 import { useWallets, type UiWallet } from '@wallet-standard/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { busyFor, deadlineOf, routeMissing, signedOut, unreachable } from './api';
+import { busyFor, deadlineOf, routeMissing, signedOut, termsDeadlineOf, unreachable } from './api';
 import { useMesubInternal, type SubscribeState } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
@@ -9,13 +9,16 @@ import {
     briefPrice,
     cadence,
     chargedOnce,
+    END_MARGIN_MS,
     fit,
     moment,
+    noChargeAt,
     planEnd,
     manageLink,
     planUsd,
     shortAddress,
     termsCancelUrl,
+    termsEndsOthers,
     termsFacts,
     termsSingleCharge,
     tokenFeeOf,
@@ -46,6 +49,7 @@ import {
     checkoutRefusal,
     checkoutWords,
     firstChargeAt,
+    nextChargeAt,
     resumable,
     termsCadence,
     TRIAL,
@@ -164,8 +168,8 @@ const MARGIN_MS = 5_000;
 
 /** Past `expires_at`, or within a few seconds of it: not worth asking the wallet. */
 function expired(prepared: PreparedSubscription): boolean {
-    const until = Date.parse(prepared.terms.expires_at);
-    return !Number.isNaN(until) && until - Date.now() < MARGIN_MS;
+    const until = termsDeadlineOf(prepared);
+    return until !== null && until - Date.now() < MARGIN_MS;
 }
 
 /**
@@ -269,10 +273,8 @@ function notPrepared(error: unknown, merchant: string): Failure {
     if (unreachable(error)) {
         return { ...base, title: 'No answer', message: messageOf(error), action: 'retry' };
     }
-    const refusal = checkoutRefusal(
-        error instanceof MesubClientError ? error.code : null,
-        merchant,
-    );
+    const code = error instanceof MesubClientError ? error.code : null;
+    const refusal = checkoutRefusal(code, merchant);
     if (refusal) {
         const { title, message, broken } = refusal;
         // The subscriber's words name no package to update: the developer reads it here.
@@ -298,6 +300,16 @@ function notPrepared(error: unknown, merchant: string): Failure {
                 ? `Your billing period is turning over. Try again in ${error.retryAfter} seconds.`
                 : messageOf(error),
             action: 'retry',
+        };
+    }
+    // A payment of theirs for this plan is still landing, or did: no promise on the money.
+    if (code === 'comeback_in_flight' || code === 'comeback_landed') {
+        return {
+            ...base,
+            title: 'Still confirming',
+            message: messageOf(error),
+            moved: null,
+            action: code === 'comeback_landed' ? 'close' : 'retry',
         };
     }
     // Mesub's own refusal (already subscribed, plan closed): its words, as written.
@@ -351,6 +363,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     const self = useRef({});
     // Transactions that expired at submit, in a row: the first is replaced, the second stops.
     const expiries = useRef(0);
+    // Fresh terms read as expired: this clock is ahead. Mesub alone judges them then, as it does anyway.
+    const wrongClock = useRef(false);
     const latest = useRef({ onState, onSubscribed, onChanged });
     latest.current = { onState, onSubscribed, onChanged };
 
@@ -509,6 +523,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         setView({ name: 'preparing', signer });
         try {
             const prepared = await api.prepare(slug, signer.account.address);
+            if (notice === FRESH_TERMS && expired(prepared)) wrongClock.current = true;
             if (current()) setView({ name: 'review', signer, prepared, notice });
         } catch (error) {
             if (current()) refused(error, signer);
@@ -558,7 +573,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         const single = singleCharge(plan, trial, prepared.terms.message);
         const current = begin();
         // Never sign stale terms: ask the server again, and show what it answers.
-        if (expired(prepared)) {
+        if (!wrongClock.current && expired(prepared)) {
             await prepare(signer, FRESH_TERMS);
             return;
         }
@@ -573,7 +588,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         }
         if (!current()) return;
         // The wallet's window stayed open past the terms' life.
-        if (expired(prepared)) {
+        if (!wrongClock.current && expired(prepared)) {
             await prepare(signer, FRESH_TERMS);
             return;
         }
@@ -635,7 +650,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             told: false,
         };
         // The wallet's window stayed open past the transaction's life: replaced, never sent dead.
-        if (dying(held)) {
+        // Once: when this clock calls the next one dead too, the clock may be wrong. Mesub says it.
+        if (expiries.current === 0 && dying(held)) {
             await renew(sent.current, current);
             return;
         }
@@ -790,7 +806,14 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         }
         if (handed.told) return;
         handed.told = true;
-        latest.current.onSubscribed(subscription, handed.signature);
+        try {
+            latest.current.onSubscribed(subscription, handed.signature);
+        } catch (error) {
+            // The page's own, and only about the page: it reaches its console, not the payment.
+            setTimeout(() => {
+                throw error;
+            });
+        }
     }
 
     /** The submit was refused, or got no answer that says what became of the transaction. */
@@ -891,7 +914,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             {
                 step: 'confirming',
                 title: 'Could not subscribe',
-                message: messageOf(error),
+                message: checkoutRefusal(code, merchantName())?.message ?? messageOf(error),
                 moved: 'safe',
                 action: 'retry',
                 icon: 'merchant',
@@ -914,6 +937,9 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
 
     function toWallets() {
         attempt.current++;
+        // A check left waiting on a wallet that never answered is over with its screen.
+        checkingNow.current = false;
+        setChecking(false);
         setView({ name: 'wallet', pick: { name: 'list' } });
     }
 
@@ -1026,20 +1052,29 @@ function planScreen(
         };
     }
     const silent = unreachable(loaded.error);
+    const status = loaded.error instanceof MesubClientError ? loaded.error.status : null;
+    // Only for now: a limit, or the server or Mesub down. Read again rather than called missing.
+    const again = silent || status === 429 || (status !== null && status >= 500);
     return {
         step: 'plan',
         view: 'plan-failed',
         body: (
             <>
                 <Hero kind="error" />
-                <h2 id={titleId}>{silent ? 'No answer' : 'Plan not found'}</h2>
+                <h2 id={titleId}>
+                    {silent
+                        ? 'No answer'
+                        : status === 404
+                          ? 'Plan not found'
+                          : 'Could not read this plan'}
+                </h2>
                 <p role="alert" data-mesub-error="">
                     {loaded.error instanceof MesubClientError
                         ? loaded.error.message
-                        : 'Could not read this plan.'}
+                        : 'Something went wrong.'}
                 </p>
                 <p data-mesub-funds={pending ? 'pending' : 'safe'}>{pending ?? SAFE}</p>
-                {silent ? (
+                {again ? (
                     <button type="button" data-mesub-submit="" onClick={reload}>
                         Try again
                     </button>
@@ -1367,9 +1402,12 @@ function stageScreen(props: {
         const nextCharge =
             trial > 0
                 ? firstChargeAt(terms.message, trial)
-                : new Date(Date.now() + plan.period_hours * 3_600_000).toISOString();
+                : nextChargeAt(terms.message, plan.period_hours);
         // Nor a date past the plan's end, whatever the terms say: the row would promise a charge.
-        const chargedAgain = trial > 0 || (!single && !chargedOnce(plan));
+        const pastEnd = noChargeAt(Date.parse(nextCharge) - END_MARGIN_MS, plan.ends_at);
+        const chargedAgain = trial > 0 || (!single && !pastEnd);
+        // What the transaction ends besides, in the words signed: never only behind the toggle.
+        const endsOthers = termsEndsOthers(terms.message);
         return {
             step: 'review',
             view: 'review',
@@ -1445,6 +1483,11 @@ function stageScreen(props: {
                             ))}
                         </dl>
                     </details>
+                    {endsOthers ? (
+                        <p data-mesub-notice="" data-mesub-ends-others="" role="note">
+                            {endsOthers}
+                        </p>
+                    ) : null}
                     {/* Last before the button: what clicking it starts. */}
                     <p data-mesub-footnote="">
                         {words.approvals(wallet.name)}{' '}

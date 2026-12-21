@@ -69,10 +69,17 @@ export interface MesubApi {
  * `transaction_expires_at` (Mesub-io/backend#471), held beside the answer.
  */
 const deadlines = new WeakMap<object, number>();
+/** When the terms an answer carries expire, on this clock, the same way. */
+const termsDeadlines = new WeakMap<object, number>();
 
 /** When that answer's transaction stops landing, on this clock. Null when nobody said. */
 export function deadlineOf(answer: object): number | null {
     return deadlines.get(answer) ?? null;
+}
+
+/** When the terms of that answer expire, on this clock. Null when nobody said. */
+export function termsDeadlineOf(answer: object): number | null {
+    return termsDeadlines.get(answer) ?? null;
 }
 
 /**
@@ -184,12 +191,18 @@ export function createApi(options: ApiOptions): MesubApi {
                     'bad_response',
                 );
             }
-            const until = dyingAt(
-                answer.transaction_expires_at,
-                response.headers.get('Date'),
-                Date.now(),
-            );
+            const served = response.headers.get('Date');
+            const received = Date.now();
+            const until = dyingAt(answer.transaction_expires_at, served, received);
             if (until !== null) deadlines.set(answer, until);
+            // The terms too, but kept when dead on arrival: the checkout tells a wrong clock by it.
+            const ends = isObject(answer.terms)
+                ? Date.parse(String(answer.terms.expires_at))
+                : Number.NaN;
+            if (!Number.isNaN(ends)) {
+                const now = Date.parse(served ?? '');
+                termsDeadlines.set(answer, Number.isNaN(now) ? ends : received + (ends - now));
+            }
             return answer;
         }
 

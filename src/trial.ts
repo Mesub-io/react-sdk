@@ -31,9 +31,28 @@ export function firstChargeAt(terms: string, days: number, now = Date.now()): st
     const line = termsLines(terms).find(
         ({ label }) => label === 'First charge' || label === 'Single charge',
     );
-    const said = /\bon (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\b/.exec(line?.value ?? '');
+    const at = instantIn(line?.value, 'on');
+    return new Date(at ?? now + days * DAY_MS).toISOString();
+}
+
+/** The instant a term names after that word, `2026-12-23 22:28 UTC`. Null when it names none. */
+function instantIn(value: string | undefined, after: 'on' | 'from'): number | null {
+    const said = new RegExp(`\\b${after} (\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}) UTC\\b`).exec(
+        value ?? '',
+    );
     const at = said ? Date.parse(`${said[1]}T${said[2]}:00Z`) : Number.NaN;
-    return new Date(Number.isNaN(at) ? now + days * DAY_MS : at).toISOString();
+    return Number.isNaN(at) ? null : at;
+}
+
+/**
+ * When the second charge comes. A return keeps its billing period: its terms
+ * name the date, `Then: 10 USDC every 30 days from 2026-12-23 22:28 UTC`. From
+ * terms that name none, one period from now.
+ */
+export function nextChargeAt(terms: string, hours: number, now = Date.now()): string {
+    const line = termsLines(terms).find(({ label }) => label === 'Then');
+    const at = instantIn(line?.value, 'from');
+    return new Date(at ?? now + hours * 3_600_000).toISOString();
 }
 
 type Row = Pick<MesubSubscription, 'trial_ends_at' | 'current_period_start'>;
@@ -236,7 +255,7 @@ export interface CheckoutRefusal {
 }
 
 /**
- * The refusals only the merchant can lift, in the subscriber's words: they
+ * The refusals Mesub words for the merchant, in the subscriber's words: they
  * cannot update a package, pick another length, nor reopen what the merchant
  * stopped (`stopped_by_merchant`, trial or not). Null for any other
  * code. Mesub's words, for the developer, stay on the error.
@@ -260,6 +279,12 @@ export function checkoutRefusal(code: string | null, merchant: string): Checkout
             return {
                 title: 'Cannot subscribe',
                 message: STOPPED.refused(merchant),
+                broken: false,
+            };
+        case 'lifetime_access_held':
+            return {
+                title: 'Cannot subscribe',
+                message: 'You already have lifetime access. There is nothing to subscribe to.',
                 broken: false,
             };
         default:

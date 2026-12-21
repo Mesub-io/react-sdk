@@ -1991,6 +1991,13 @@
   margin-block-start: -16px;
   border-block-start: 0;
 }
+/* what the transaction ends besides: read before the button, not found behind a toggle */
+[data-mesub-notice][data-mesub-ends-others] {
+  padding: 8px 12px;
+  background: var(--_warning-soft);
+  color: var(--_warning-text);
+  text-align: start;
+}
 /* the last line of the review, right above the button */
 [data-mesub-footnote] {
   margin: 0;

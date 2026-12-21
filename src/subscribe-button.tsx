@@ -97,7 +97,10 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
         const { state, subscription, signature, subscribe } = useSubscribe(plan, { onSubscribed });
         const busy = state === 'signing' || state === 'confirming';
         const trialing = subscription?.status === 'trialing';
-        const due = moment(trialing ? firstChargeOf(subscription) : subscription?.next_charge_at);
+        // No clock is read before there is a date to write: Next.js refuses one as it prerenders.
+        const due = subscription
+            ? moment(trialing ? firstChargeOf(subscription) : subscription.next_charge_at)
+            : null;
 
         function click(event: MouseEvent<HTMLButtonElement>) {
             if (busy) return;

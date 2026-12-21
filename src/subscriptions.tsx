@@ -186,7 +186,8 @@ export function useSubscriptions(): UseSubscriptionsResult {
     const [rows, setRows] = useState<MesubSubscription[]>([]);
     const [hasMore, setHasMore] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [now, setNow] = useState(() => Date.now());
+    // Set by the first read: nothing is dated before it, and Next.js refuses a clock as it prerenders.
+    const [now, setNow] = useState(0);
 
     // The latest read wins: an older answer arriving late is dropped.
     const read = useRef(0);

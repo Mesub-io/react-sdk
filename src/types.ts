@@ -37,10 +37,14 @@ export interface MesubPlan {
     // False when the plan takes no new subscribers.
     available: boolean;
     ends_at: string | null;
+    // The free trial a new subscriber gets, in days. Null for none; absent from an older server.
+    trial_days?: number | null | undefined;
 }
 
 export type MesubSubscriptionStatus =
     | 'pending'
+    // In its free trial: on Solana, with access, and nothing paid yet.
+    | 'trialing'
     | 'active'
     | 'cancelled'
     | 'unpaid'
@@ -69,10 +73,11 @@ export type MesubBlockedReason =
 
 /**
  * Why a `stopped` one stopped (Mesub-io/backend#402): every retry failed, the
- * Free date to pay by passed, or the wallet closed the account that lets
- * Mesub charge it, for good. A newer one may come.
+ * Free date to pay by passed, the wallet closed the account that lets Mesub
+ * charge it, for good, or the merchant stopped it. A newer one may come.
  */
-export type MesubStopReason = 'out_of_retries' | 'retry_deadline_passed' | 'authority_closed';
+export type MesubStopReason =
+    'out_of_retries' | 'retry_deadline_passed' | 'authority_closed' | 'merchant';
 
 /** A subscription of the signed-in customer, as `GET /subscriptions` lists it. */
 export interface MesubSubscription {
@@ -86,8 +91,8 @@ export interface MesubSubscription {
     // Why a payment is late, on an `unpaid` one: insufficient_balance, approval_revoked,
     // authority_closed, or null. A newer one is read as null.
     late_reason: string | null;
-    // Why a `stopped` one stopped; null on any other status, and on one stopped before
-    // Mesub recorded why. Absent from an older server. A newer one is read as null.
+    // Why a `stopped` one stopped; null on one stopped before Mesub recorded why, and on any
+    // other status, but `merchant` is kept once cancelled or ended: only the merchant can reopen it. Absent from an older server. A newer one is read as null.
     stop_reason?: MesubStopReason | null;
     // Whether it grants access now.
     access: boolean;
@@ -118,7 +123,13 @@ export interface MesubSubscription {
     // Who paid its deposit and who gets it back (Mesub-io/backend#742). Null before it is
     // confirmed; absent from an older server, where the wallet paid every one: read as wallet.
     deposit?: MesubDeposit | null;
+    // Its free trial in days, said from `pending` on. Null without one; absent from an older server.
+    trial_days?: number | null;
+    // When its free trial ends, kept once it did. Null without one, and while it is
+    // `pending`; absent from an older server.
+    trial_ends_at?: string | null;
     created_at: string;
+    // When it was set up on Solana: with its first payment, or at the start of its trial.
     confirmed_at: string | null;
 }
 
@@ -160,6 +171,9 @@ export interface PreparedSubscription {
     transaction_expires_at?: string | null;
     costs: MesubCosts;
     terms: { message: string; expires_at: string };
+    // The free trial these terms give, in days: it can differ from the plan's own. Null for
+    // none, the first period then paid now; absent from an older server, which gives none.
+    trial_days?: number | null;
 }
 
 /**

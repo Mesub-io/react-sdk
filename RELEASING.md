@@ -60,7 +60,10 @@ The widget never talks to Mesub: it calls the routes `@mesub/node` mounts on
 the merchant's server (`mesubRoutes`, `mesubRouteHandlers`). The rule:
 
 **`@mesub/react` 0.x works with the routes of `@mesub/node` of the same
-minor: 0.1.x with 0.1.x.**
+minor, and later: 0.2.x with 0.2.0 and later.** One exception: a free trial needs
+`@mesub/react` 0.2.0 and `@mesub/node` 0.3.0, whose routes hand on that the
+widget can show one. With older routes Mesub refuses the trial's checkout, and
+everything else works.
 
 - A release that needs a route, a field or a code that the routes of the
   current `@mesub/node` minor do not serve waits for that `@mesub/node`

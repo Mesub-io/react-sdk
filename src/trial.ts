@@ -1,0 +1,302 @@
+import { useEffect, useState } from 'react';
+import { cadence, moment, termsLines } from './format';
+import type { MesubSubscription } from './types';
+
+const DAY_MS = 24 * 3_600_000;
+
+/** The trial's length in whole days; 0 for none, and from a server that does not say. */
+export function trialDays(of: { trial_days?: number | null | undefined }): number {
+    const { trial_days: days } = of;
+    return Number.isInteger(days) && days! > 0 ? days! : 0;
+}
+
+/**
+ * How often, as the terms the wallet signs count it: `every 30 days`, never
+ * `every month`, since that is what is charged. A day and a week keep their name.
+ */
+export function termsCadence(hours: number): string {
+    return hours > 168 && hours % 24 === 0 ? `every ${hours / 24} days` : cadence(hours);
+}
+
+/** How often a subscription is charged: in the terms' words on one that began with a trial. */
+export function cadenceOf(row: Pick<MesubSubscription, 'trial_ends_at'>, hours: number): string {
+    return row.trial_ends_at ? termsCadence(hours) : cadence(hours);
+}
+
+/**
+ * When the first charge comes, at the earliest. The terms say it, and it is
+ * what the wallet signs; from terms that do not, this clock plus the trial.
+ */
+export function firstChargeAt(terms: string, days: number, now = Date.now()): string {
+    const line = termsLines(terms).find(
+        ({ label }) => label === 'First charge' || label === 'Single charge',
+    );
+    const said = /\bon (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\b/.exec(line?.value ?? '');
+    const at = said ? Date.parse(`${said[1]}T${said[2]}:00Z`) : Number.NaN;
+    return new Date(Number.isNaN(at) ? now + days * DAY_MS : at).toISOString();
+}
+
+type Row = Pick<MesubSubscription, 'trial_ends_at' | 'current_period_start'>;
+
+/** It began with a trial and no payment ever landed: a period is only served once paid. */
+export const neverPaid = (row: Row): boolean =>
+    Boolean(row.trial_ends_at) && !row.current_period_start;
+
+/** Never paid, and its trial still runs: cancelled or not, nothing is owed yet. */
+export const inTrial = (row: Row, now = Date.now()): boolean =>
+    neverPaid(row) && Date.parse(row.trial_ends_at!) > now;
+
+/**
+ * A cancellation its subscriber cannot take back, whatever its access: a trial
+ * that ended unpaid, where coming back is a new checkout with a payment due,
+ * and one the merchant stopped, who alone can let them back in.
+ */
+export const notResumable = (
+    row: Row & Pick<MesubSubscription, 'stop_reason'>,
+    now = Date.now(),
+): boolean => row.stop_reason === 'merchant' || (neverPaid(row) && !inTrial(row, now));
+
+/**
+ * Past its trial's end: the first charge may have been taken since the row was
+ * read, so nothing may promise that nothing is charged any more.
+ */
+export const trialOver = (row: Pick<MesubSubscription, 'trial_ends_at'>, now = Date.now()) =>
+    Date.parse(row.trial_ends_at ?? '') <= now;
+
+type Dated = Pick<MesubSubscription, 'trial_ends_at' | 'access_until' | 'next_charge_at'>;
+
+/** The plan ends before the trial does: access stops with the plan, and no first charge comes. */
+export const planEndsFirst = (row: Pick<Dated, 'trial_ends_at' | 'access_until'>): boolean =>
+    Date.parse(row.access_until ?? '') < Date.parse(row.trial_ends_at ?? '');
+
+/** When a running trial is first charged; null when it never will be. */
+export const firstChargeOf = (row: Dated): string | null =>
+    planEndsFirst(row) ? null : row.next_charge_at;
+
+/** setTimeout overflows past 24 days: nobody keeps the page open that long. */
+const LONGEST_WAIT_MS = 2_000_000_000;
+
+/** Draws the screen again when the trial ends: what it promised stops being true then. */
+export function useTrialEnd(row: Pick<MesubSubscription, 'trial_ends_at'>): void {
+    const [, setPassed] = useState(false);
+    const end = Date.parse(row.trial_ends_at ?? '');
+
+    useEffect(() => {
+        const wait = end - Date.now();
+        if (!(wait > 0 && wait < LONGEST_WAIT_MS)) return;
+        const timer = setTimeout(() => setPassed(true), wait + 50);
+        return () => clearTimeout(timer);
+    }, [end]);
+}
+
+const count = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`;
+
+/** `Free for 7 days`: the start of the sentence, which the price and `cancelBefore` end. */
+const free = (days: number) => `Free for ${count(days)}`;
+
+/**
+ * Every sentence the widget says of a free trial. "Nothing is charged" is the
+ * plan's price: the wallet still pays Solana's deposit and fee on its own
+ * screen, so none of these says that signing costs nothing.
+ */
+export const TRIAL = {
+    /** The price, where a plan with no trial shows its amount. */
+    free,
+    after: (price: string, every: string) => `then ${price} ${every}`,
+    cancelBefore: (days: number) =>
+        days === 1
+            ? 'Cancel anytime before it ends and nothing is charged.'
+            : `Cancel anytime before day ${days} and nothing is charged.`,
+    /** The plan has a trial and this checkout does not: said, as the first payment is now. */
+    notThisTime: 'This checkout has no free trial: the first payment is taken now.',
+
+    /** Rows and labels. */
+    status: 'Free trial',
+    firstCharge: 'First charge',
+    freeUntil: 'Free until',
+
+    /** Under a running trial in the list. */
+    note: (until: string | null) =>
+        until
+            ? `Free trial until ${until}. Cancel before then and nothing is charged.`
+            : 'Free trial. Cancel before it ends and nothing is charged.',
+    /** The same with no charge to come, by the plan's end or for a reason not told. */
+    noteUncharged: (until: string | null, planEnds: boolean) =>
+        !until
+            ? 'Free trial.'
+            : planEnds
+              ? `Free trial until ${until}, when the plan ends: no payment is taken.`
+              : `Free trial until ${until}.`,
+    /** Its end passed on a page left open: what happened since is not known here. */
+    ended: 'Your free trial has ended: the first charge may already have been taken.',
+    cancelledNote:
+        'Cancelled during the free trial: nothing is charged. Resume before it ends to keep the subscription.',
+    overNote:
+        'Cancelled. Your free trial is over. To come back, subscribe again: the first payment is then taken right away.',
+
+    /** The cancel and resume dialogs. */
+    cancelling: (until: string | null) =>
+        until
+            ? `You keep access until ${until}. Nothing is charged.`
+            : 'It stops now. Nothing is charged.',
+    cancellingLate:
+        'Your free trial has ended: the first charge may already have been taken. Cancelling stops any charge after it.',
+    /** Cancelled, and the answer carries a paid period: the charge won. */
+    cancelledPaid: (until: string | null) =>
+        `Your free trial had ended, and the first charge was taken.${
+            until ? ` You keep access until ${until}.` : ''
+        }`,
+    /** Cancelled past its end with nothing paid. Its date is behind: never "until" it. */
+    cancelledLate: (access: boolean) =>
+        access
+            ? 'Your free trial has ended.'
+            : 'Your free trial has ended, and your access with it.',
+    resuming: (until: string | null, planEnds: boolean) =>
+        !until
+            ? 'Your free trial goes on, with the first charge when it ends.'
+            : planEnds
+              ? `Your free trial goes on until ${until}, when the plan ends: no payment is taken.`
+              : `Your free trial goes on. The first charge is on ${until}.`,
+    resumingLate:
+        'Your free trial has ended. To come back, subscribe again: the first payment is then taken right away.',
+} as const;
+
+/**
+ * A subscription its merchant stopped, trial or not. Mesub charges it no more,
+ * but only the chain binds the plan's owner: they can pull once each period
+ * until a cancel, and a cancel takes effect when the period on Solana ends.
+ */
+export const MERCHANT_STOP = {
+    note: (access: string) =>
+        `Stopped by the merchant, and ${access}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
+    refused: (merchant: string) =>
+        `${merchant} stopped this subscription. Contact them to subscribe again.`,
+    cancelledNote:
+        "Cancelled, after the merchant stopped it. The plan's owner could still charge it until its current period on Solana ends.",
+    cancelling: (until: string | null) =>
+        `${until ? `You keep access until ${until}. ` : ''}Mesub charges nothing more. The cancel takes effect when the current period on Solana ends: until then, the plan's owner could still charge it.`,
+    cancelled: (until: string | null) =>
+        `${until ? `You keep access until ${until}. ` : ''}The plan's owner could still charge it until its current period on Solana ends.`,
+} as const;
+
+/** Under a trial that runs: until when it is free, and what cancelling does. */
+export function trialNote(row: MesubSubscription): string {
+    const until = moment(row.access_until ?? row.trial_ends_at);
+    if (!firstChargeOf(row)) return TRIAL.noteUncharged(until, planEndsFirst(row));
+    return trialOver(row) ? TRIAL.ended : TRIAL.note(until);
+}
+
+/** What a refused checkout comes to, for the person at the screen. */
+export interface CheckoutRefusal {
+    title: string;
+    message: string;
+    /** The merchant's own setup is at fault: its developer has something to fix. */
+    broken: boolean;
+}
+
+/**
+ * The refusals only the merchant can lift, in the subscriber's words: they
+ * cannot update a package, pick another length, nor reopen what the merchant
+ * stopped (`stopped_by_merchant`, trial or not). Null for any other
+ * code. Mesub's words, for the developer, stay on the error.
+ */
+export function checkoutRefusal(code: string | null, merchant: string): CheckoutRefusal | null {
+    switch (code) {
+        case 'trial_client_outdated':
+        case 'trial_length_unavailable':
+            return {
+                title: 'Cannot start the free trial',
+                message: `This app cannot start this free trial right now. Contact ${merchant} to get it.`,
+                broken: true,
+            };
+        case 'trial_not_available':
+            return {
+                title: 'No free trial here',
+                message: `The free trial is for new subscribers, and this wallet already subscribed to this plan. Contact ${merchant} to subscribe without it.`,
+                broken: true,
+            };
+        case 'stopped_by_merchant':
+            return {
+                title: 'Cannot subscribe',
+                message: MERCHANT_STOP.refused(merchant),
+                broken: false,
+            };
+        default:
+            return null;
+    }
+}
+
+/** What a checkout says at each step that names the payment. */
+export interface CheckoutWords {
+    /** On the review, before the button: what clicking it starts. */
+    approvals(wallet: string): string;
+    /** The button that asks for the first signature. */
+    go(price: string): string;
+    /** While the transaction is built, then while the wallet shows it. */
+    preparing: string;
+    approve: string;
+    step2(price: string, every: string, single: boolean): string;
+    /** The money line, while it may still land. */
+    pending: string;
+    notLanded: string;
+    noAnswer: string;
+    busy(wait: string): string;
+    /** Settled, and nothing landed. */
+    failed: string;
+    /** Once it went through. */
+    done: string;
+    summary(plan: string, price: string, every: string): string;
+    /** The link to the transaction: it is a receipt when it paid something. */
+    transaction: string;
+}
+
+/** The first period is paid by the transaction. */
+const PAID: CheckoutWords = {
+    approvals: (wallet) => `Two approvals in ${wallet}: the terms, then the payment.`,
+    go: (price) => `Sign and pay ${price}`,
+    preparing: 'Preparing the payment',
+    approve: 'Approve the payment',
+    step2: (price, every, single) =>
+        single
+            ? `Step 2 of 2: ${price} now, a single charge.`
+            : `Step 2 of 2: ${price} now, then ${price} ${every}.`,
+    pending: 'Payment may be pending.',
+    notLanded:
+        'The transaction has not landed yet. Wait a moment, then check again: nothing is paid twice.',
+    noAnswer:
+        'No answer yet on what became of the transaction. Wait a minute, then check again: nothing is paid twice.',
+    busy: (wait) =>
+        `Too many payments are being sent at once. Wait ${wait}, then check again: the same payment is sent, never a second one.`,
+    failed: 'Payment did not go through',
+    done: 'You are subscribed',
+    summary: (plan, price, every) => `${plan}, ${price} ${every}`,
+    transaction: 'Receipt',
+};
+
+/** The transaction starts a trial: it pays nothing of the price. */
+const FREE = (days: number): CheckoutWords => ({
+    approvals: (wallet) => `Two approvals in ${wallet}: the terms, then the subscription.`,
+    go: () => 'Start free trial',
+    preparing: 'Preparing the subscription',
+    approve: 'Approve the subscription',
+    step2: (price, every, single) =>
+        `Step 2 of 2: ${free(days).toLowerCase()}, ${
+            single ? `then a single charge of ${price}` : TRIAL.after(price, every)
+        }.`,
+    pending: 'Your free trial may still start.',
+    notLanded:
+        'The transaction has not landed yet. Wait a moment, then check again: you are never subscribed twice.',
+    noAnswer:
+        'No answer yet on what became of the transaction. Wait a minute, then check again: you are never subscribed twice.',
+    busy: (wait) =>
+        `Too many requests are being sent at once. Wait ${wait}, then check again: the same transaction is sent, never a second one.`,
+    failed: 'Your free trial did not start',
+    done: 'Your free trial has started',
+    summary: (plan, price, every) => `${plan}, ${price} ${every} after the free trial`,
+    transaction: 'Transaction',
+});
+
+/** The words of a checkout, by the days of its trial: 0 for none. */
+export function checkoutWords(days: number): CheckoutWords {
+    return days > 0 ? FREE(days) : PAID;
+}

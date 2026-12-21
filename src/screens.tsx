@@ -4,6 +4,7 @@ import { INSTALL_ICONS } from './brand';
 import type { DialogScreen } from './dialog';
 import { briefPrice, explorerUrl, fit, planUsd, tokenOf, unverifiedNote } from './format';
 import { onMobile, openInWalletLinks } from './mobile';
+import { TRIAL } from './trial';
 import type { MesubPlan } from './types';
 import {
     isSolanaWallet,
@@ -93,10 +94,13 @@ export function Price({
     plan,
     every,
     single,
+    trial,
 }: {
     plan: Token & Pick<MesubPlan, 'amount_display' | 'amount_usd'>;
     every: string;
     single: boolean;
+    // The days of its free trial, 0 for none: they come first, the amount after.
+    trial: number;
 }) {
     const usd = planUsd(plan);
     const note = unverifiedNote(plan);
@@ -105,11 +109,20 @@ export function Price({
     return (
         <p data-mesub-price="">
             {/* Short where it can be, the exact amount on hover; a long one shrinks. */}
-            <strong title={price.title} data-mesub-fit={fit(price.text)}>
-                <TokenLogo plan={plan} />
-                {price.text}
-            </strong>
-            <span>{every}</span>
+            {trial > 0 ? (
+                <>
+                    <strong data-mesub-fit={fit(TRIAL.free(trial))}>{TRIAL.free(trial)}</strong>
+                    <span title={price.title}>{TRIAL.after(price.text, every)}</span>
+                </>
+            ) : (
+                <>
+                    <strong title={price.title} data-mesub-fit={fit(price.text)}>
+                        <TokenLogo plan={plan} />
+                        {price.text}
+                    </strong>
+                    <span>{every}</span>
+                </>
+            )}
             {usd ? <small data-mesub-usd="">{single ? usd : `${usd} ${every}`}</small> : null}
             {note ? (
                 <small data-mesub-unverified="" title={plan.mint}>

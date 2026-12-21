@@ -22,6 +22,7 @@ import {
     WALLET,
     type Handler,
 } from './helpers';
+import { CLIENT_FEATURES } from '../src/api';
 import { planEnd } from '../src/format';
 import { registerWallet, signedBy, type FakeWalletOptions } from './wallets';
 
@@ -113,7 +114,9 @@ describe('subscribing, from the click to Done', () => {
         expect(within(dialog).queryByText('Nonce')).toBeNull();
         expect(wallet.signMessage).not.toHaveBeenCalled();
         expect(wallet.signTransaction).not.toHaveBeenCalled();
-        expect(bodies(fetch, 'POST /subscriptions')).toEqual([{ plan: 'pro', wallet: WALLET }]);
+        expect(bodies(fetch, 'POST /subscriptions')).toEqual([
+            { plan: 'pro', wallet: WALLET, features: CLIENT_FEATURES },
+        ]);
 
         sign();
         expect(
@@ -805,8 +808,8 @@ describe('the two signatures', () => {
         ).toBeTruthy();
         expect(wallet.signMessage).not.toHaveBeenCalled();
         expect(bodies(fetch, 'POST /subscriptions')).toEqual([
-            { plan: 'pro', wallet: WALLET },
-            { plan: 'pro', wallet: WALLET },
+            { plan: 'pro', wallet: WALLET, features: CLIENT_FEATURES },
+            { plan: 'pro', wallet: WALLET, features: CLIENT_FEATURES },
         ]);
 
         sign();
@@ -1384,7 +1387,7 @@ describe('a fresh transaction, once the terms are signed', () => {
     const transactionsSigned = (wallet: ReturnType<typeof registerWallet>) =>
         wallet.signTransaction.mock.calls.map(([input]) => input!.transaction);
 
-    it('asks for it after the terms, with no body, and has that one signed', async () => {
+    it('asks for it after the terms, saying what the widget can do, and has that one signed', async () => {
         const { fetch, wallet } = setup({ overrides: { [FRESH]: () => built(OTHER_TX) } });
 
         const dialog = await toReview();
@@ -1393,7 +1396,7 @@ describe('a fresh transaction, once the terms are signed', () => {
         sign();
         await within(dialog).findByRole('heading', { name: 'You are subscribed' });
 
-        expect(bodies(fetch, FRESH)).toEqual([{}]);
+        expect(bodies(fetch, FRESH)).toEqual([{ features: CLIENT_FEATURES }]);
         const asked = fetch.mock.invocationCallOrder[made(fetch).indexOf(FRESH)]!;
         expect(wallet.signMessage.mock.invocationCallOrder[0]).toBeLessThan(asked);
         expect(asked).toBeLessThan(wallet.signTransaction.mock.invocationCallOrder[0]!);

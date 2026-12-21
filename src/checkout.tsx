@@ -32,6 +32,15 @@ import {
     type Failure,
     type WalletView,
 } from './screens';
+import {
+    checkoutRefusal,
+    checkoutWords,
+    firstChargeAt,
+    notResumable,
+    termsCadence,
+    TRIAL,
+    trialDays,
+} from './trial';
 import type { MesubPlan, MesubSubscription, PreparedSubscription } from './types';
 import {
     connectAccounts,
@@ -80,6 +89,8 @@ type View =
           // `fresh`: the terms are signed, the transaction to sign is being built.
           what: 'terms' | 'fresh' | 'transaction';
           single: boolean;
+          // The days of the free trial the terms give, 0 for none.
+          trial: number;
           notice: string | null;
       }
     | { name: 'submitting'; signer: Signer; signature: string | null; notice?: string }
@@ -90,12 +101,15 @@ type View =
           signature: string | null;
           cancelUrl: string | null;
           single: boolean;
+          trial: number;
       }
     | {
           name: 'failed';
           failure: Failure;
           signer: Signer | null;
           signature: string | null;
+          // The days of the trial of what was submitted, 0 for none.
+          trial: number;
           // Resuming or closing the one that blocks failed: Try again does that again.
           blocked?: Blocked;
       }
@@ -106,15 +120,12 @@ type View =
     | { name: 'signed-out' };
 
 const SAFE = 'Nothing was charged.';
-const PENDING = 'Payment may be pending.';
 const FRESH_TERMS = 'The terms had expired. These are fresh: check them again.';
 const EXPIRED =
     'The transaction expired before it was sent. Nothing was charged: approve this one.';
 const EXPIRED_TERMS =
     'The transaction expired before it was sent, and its terms with it. Nothing was charged: check these.';
 const CLOSED = 'Your old subscription is closed. Check the terms, then subscribe.';
-const NOT_LANDED =
-    'The transaction has not landed yet. Wait a moment, then check again: nothing is paid twice.';
 
 const STATES: Partial<Record<View['name'], SubscribeState>> = {
     signing: 'signing',
@@ -151,8 +162,11 @@ function dying(prepared: PreparedSubscription): boolean {
  * once it exists; before, and for terms that name no amount, the plan's end
  * against its period does.
  */
-function singleCharge(plan: MesubPlan, terms?: string): boolean {
-    return (terms === undefined ? null : termsSingleCharge(terms)) ?? chargedOnce(plan);
+function singleCharge(plan: MesubPlan, trial: number, terms?: string): boolean {
+    return (
+        (terms === undefined ? null : termsSingleCharge(terms)) ??
+        chargedOnce(plan, Date.now(), trial)
+    );
 }
 
 const messageOf = (error: unknown) =>
@@ -178,7 +192,9 @@ function wayOut(error: unknown): WayOut | null {
  * Mesub does not say otherwise.
  */
 function cancelledFor(action: WayOut['action'], subscription: MesubSubscription): boolean {
-    if (action === 'resume') return subscription.status === 'cancelled';
+    if (action === 'resume') {
+        return subscription.status === 'cancelled' && !notResumable(subscription);
+    }
     if (subscription.closable === false) return false;
     return (
         subscription.status === 'cancelled' ||
@@ -227,10 +243,20 @@ function notFreed(action: WayOut['action'], error: unknown): Failure {
 }
 
 /** `POST /subscriptions` refused, or never answered: nothing was signed yet. */
-function notPrepared(error: unknown): Failure {
+function notPrepared(error: unknown, merchant: string): Failure {
     const base = { step: 'review', moved: 'safe', icon: 'merchant' } as const;
     if (unreachable(error)) {
         return { ...base, title: 'No answer', message: messageOf(error), action: 'retry' };
+    }
+    const refusal = checkoutRefusal(
+        error instanceof MesubClientError ? error.code : null,
+        merchant,
+    );
+    if (refusal) {
+        const { title, message, broken } = refusal;
+        // The subscriber's words name no package to update: the developer reads it here.
+        if (broken) console.error('[@mesub/react]', error);
+        return { ...base, title, message, action: 'close' };
     }
     const status = error instanceof MesubClientError ? error.status : null;
     if (status === 403) {
@@ -307,6 +333,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         cancelUrl: string | null;
         // Whether the terms signed were for one charge: the receipt says the same.
         single: boolean;
+        // The days of the free trial they gave, 0 for none.
+        trial: number;
         // The message `terms_signature` is over: other terms need another signature.
         terms: string;
     } | null>(null);
@@ -349,9 +377,21 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         signer: Signer | null,
         signature: string | null = null,
         blocked?: Blocked,
+        trial = 0,
     ) {
-        setView({ name: 'failed', failure, signer, signature, ...(blocked && { blocked }) });
+        setView({
+            name: 'failed',
+            failure,
+            signer,
+            signature,
+            trial,
+            ...(blocked && { blocked }),
+        });
     }
+
+    /** Whom to contact: the plan's own project, once it is read. */
+    const merchantName = () =>
+        loaded.name === 'loaded' ? loaded.plan.project_name : 'the merchant';
 
     // The server refused to build anything: nothing was paid, whatever was signed.
     function refused(error: unknown, signer: Signer) {
@@ -359,7 +399,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         if (signedOut(error)) setView({ name: 'signed-out' });
         else if (way && error instanceof MesubClientError) {
             setView({ name: 'blocked', signer, error, way });
-        } else fail(notPrepared(error), signer);
+        } else fail(notPrepared(error, merchantName()), signer);
     }
 
     /**
@@ -368,7 +408,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
      */
     function stuck({ signer, error, way }: Blocked, failed?: unknown) {
         attempt.current++;
-        if (failed === undefined) fail(notPrepared(error), signer);
+        if (failed === undefined) fail(notPrepared(error, merchantName()), signer);
         else fail(notFreed(way.action, failed), signer, null, { signer, error, way });
     }
 
@@ -474,7 +514,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     async function sign(signer: Signer, prepared: PreparedSubscription, plan: MesubPlan) {
         // A second click finds the review gone: nothing is prepared or signed twice.
         if (shown.current.name !== 'review' || shown.current.prepared !== prepared) return;
-        const single = singleCharge(plan, prepared.terms.message);
+        const trial = trialDays(prepared);
+        const single = singleCharge(plan, trial, prepared.terms.message);
         const current = begin();
         // Never sign stale terms: ask the server again, and show what it answers.
         if (expired(prepared)) {
@@ -482,7 +523,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             return;
         }
 
-        setView({ name: 'signing', signer, what: 'terms', single, notice: null });
+        setView({ name: 'signing', signer, what: 'terms', single, trial, notice: null });
         let termsSignature;
         try {
             termsSignature = await signText(signer, prepared.terms.message);
@@ -498,7 +539,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         }
 
         // A transaction lives 150 blocks from when it is built: built now, not while the terms were read.
-        setView({ name: 'signing', signer, what: 'fresh', single, notice: null });
+        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice: null });
         let latest;
         try {
             // An older server has no such route: the transaction held is signed.
@@ -513,7 +554,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             setView({ name: 'review', signer, prepared: latest, notice: FRESH_TERMS });
             return;
         }
-        await pay(signer, latest, termsSignature, single, null);
+        await pay(signer, latest, termsSignature, single, trial, null);
     }
 
     /** Has the transaction signed, and submits it with the terms signature held. */
@@ -522,10 +563,11 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         held: PreparedSubscription,
         termsSignature: string,
         single: boolean,
+        trial: number,
         notice: string | null,
     ) {
         const current = begin();
-        setView({ name: 'signing', signer, what: 'transaction', single, notice });
+        setView({ name: 'signing', signer, what: 'transaction', single, trial, notice });
         let signed;
         try {
             // Signed, not sent: Mesub co-signs and sends it.
@@ -543,6 +585,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             signature: signed.signature,
             cancelUrl: termsCancelUrl(held.terms.message),
             single,
+            trial,
             terms: held.terms.message,
         };
         // The wallet's window stayed open past the transaction's life: replaced, never sent dead.
@@ -555,7 +598,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
 
     // Its blockhash died before Mesub sent it: a new transaction for the same subscription, never a new one.
     async function renew(handed: NonNullable<typeof sent.current>, current: () => boolean) {
-        const { id, signer, single } = handed;
+        const { id, signer, single, trial } = handed;
         const stop = (message: string) =>
             fail(
                 {
@@ -573,7 +616,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             return;
         }
 
-        setView({ name: 'signing', signer, what: 'fresh', single, notice: EXPIRED });
+        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice: EXPIRED });
         let latest;
         try {
             latest = await fresh(id);
@@ -591,15 +634,32 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             setView({ name: 'review', signer, prepared: latest, notice: EXPIRED_TERMS });
             return;
         }
-        await pay(signer, latest, handed.signed.terms_signature, single, EXPIRED);
+        await pay(signer, latest, handed.signed.terms_signature, single, trial, EXPIRED);
     }
 
     // Also "Check again": Mesub recognises what it already co-signed and answers from the chain.
     async function submit(waited = false) {
         const handed = sent.current;
         if (!handed) return;
-        const { id, signed, signer, signature, cancelUrl, single } = handed;
+        const { id, signed, signer, signature, cancelUrl, single, trial } = handed;
+        const words = checkoutWords(trial);
         const current = begin();
+        // It may still land: checked again, never replaced.
+        const pending = (title: string, message: string) =>
+            fail(
+                {
+                    step: 'confirming',
+                    title,
+                    message,
+                    moved: 'pending',
+                    action: 'check',
+                    icon: 'merchant',
+                },
+                signer,
+                signature,
+                undefined,
+                trial,
+            );
         setView({ name: 'submitting', signer, signature });
         try {
             const settled = await api.submit(id, signed);
@@ -612,24 +672,13 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 }
                 // Not yet on chain: the same transaction may still land, so it is checked, not replaced.
                 if (settled.reason_code === 'nothing_landed') {
-                    fail(
-                        {
-                            step: 'confirming',
-                            title: 'Still confirming',
-                            message: NOT_LANDED,
-                            moved: 'pending',
-                            action: 'check',
-                            icon: 'merchant',
-                        },
-                        signer,
-                        signature,
-                    );
+                    pending('Still confirming', words.notLanded);
                     return;
                 }
                 fail(
                     {
                         step: 'confirming',
-                        title: 'Payment did not go through',
+                        title: words.failed,
                         message: settled.reason,
                         moved: 'safe',
                         action: 'retry',
@@ -649,6 +698,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                     signature,
                     cancelUrl,
                     single,
+                    trial,
                 });
             }
         } catch (error) {
@@ -676,37 +726,14 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                     if (current()) await submit(true);
                     return;
                 }
-                fail(
-                    {
-                        step: 'confirming',
-                        title: 'Busy right now',
-                        message: `Too many payments are being sent at once. Wait ${seconds(busy)}, then check again: the same payment is sent, never a second one.`,
-                        // The server's own replays may have lost a send before: no way to a second payment.
-                        moved: 'pending',
-                        action: 'check',
-                        icon: 'merchant',
-                    },
-                    signer,
-                    signature,
-                );
+                // The server's own replays may have lost a send before: no way to a second payment.
+                pending('Busy right now', words.busy(seconds(busy)));
                 return;
             }
             const status = error instanceof MesubClientError ? error.status : null;
             // No word on what became of it: Mesub may have sent it.
             if (status === null || status >= 500 || !(error instanceof MesubClientError)) {
-                fail(
-                    {
-                        step: 'confirming',
-                        title: 'Still confirming',
-                        message:
-                            'No answer yet on what became of the transaction. Wait a minute, then check again: nothing is paid twice.',
-                        moved: 'pending',
-                        action: 'check',
-                        icon: 'merchant',
-                    },
-                    signer,
-                    signature,
-                );
+                pending('Still confirming', words.noAnswer);
                 return;
             }
             // A refusal: Mesub sent nothing.
@@ -887,14 +914,29 @@ function stageScreen(props: {
     const { text: price, title: exact } = briefPrice(plan);
     // A plan with an end date stops charging there: said before anything is signed.
     const ends = planEnd(plan.ends_at);
+    // The checkout's own trial once it is prepared, the plan's before: they can differ.
+    const trial =
+        view.name === 'review'
+            ? trialDays(view.prepared)
+            : view.name === 'signing' || view.name === 'subscribed' || view.name === 'failed'
+              ? view.trial
+              : trialDays(plan);
+    // Once settled, Mesub's own answer wins: an `active` one was paid, a `trialing` one was not.
+    const settled = view.name === 'subscribed' ? view.subscription.status : null;
+    const trialing = settled === 'trialing' || (trial > 0 && settled !== 'active');
+    const words = checkoutWords(trialing ? Math.max(trial, 1) : 0);
     // The terms once they are on screen or signed, the plan before.
     const single =
         view.name === 'review'
-            ? singleCharge(plan, view.prepared.terms.message)
+            ? singleCharge(plan, trial, view.prepared.terms.message)
             : view.name === 'signing' || view.name === 'subscribed'
               ? view.single
-              : singleCharge(plan);
-    const every = single ? 'once' : cadence(plan.period_hours);
+              : singleCharge(plan, trial);
+    const every = single
+        ? 'once'
+        : trialing
+          ? termsCadence(plan.period_hours)
+          : cadence(plan.period_hours);
     const merchant = (
         <Merchant
             name={plan.project_name}
@@ -910,7 +952,7 @@ function stageScreen(props: {
             titleId,
             icon: failure.icon === 'wallet' ? signer?.wallet.icon : plan.logo_url,
             safe: SAFE,
-            pending: PENDING,
+            pending: words.pending,
             signature: view.signature,
             chain,
             busy: props.checking,
@@ -999,7 +1041,7 @@ function stageScreen(props: {
                 <>
                     {merchant}
                     <h2 id={titleId}>{plan.name}</h2>
-                    <Price plan={plan} every={every} single={single} />
+                    <Price plan={plan} every={every} single={single} trial={trial} />
                     {ends ? (
                         <p data-mesub-ends="">
                             {single
@@ -1008,6 +1050,7 @@ function stageScreen(props: {
                         </p>
                     ) : null}
                     {plan.description ? <p data-mesub-description="">{plan.description}</p> : null}
+                    {trial > 0 ? <p data-mesub-footnote="">{TRIAL.cancelBefore(trial)}</p> : null}
                     <button type="button" data-mesub-submit="" onClick={props.onContinue}>
                         Continue with a wallet
                     </button>
@@ -1042,9 +1085,12 @@ function stageScreen(props: {
         const { terms, costs } = view.prepared;
         // Only when Mesub pays the network fee (Mesub-io/backend#742): the wallet pays it back.
         const networkFee = tokenFeeOf(costs?.token_fee, plan);
-        const nextCharge = new Date(Date.now() + plan.period_hours * 3_600_000);
+        const nextCharge =
+            trial > 0
+                ? firstChargeAt(terms.message, trial)
+                : new Date(Date.now() + plan.period_hours * 3_600_000).toISOString();
         // Nor a date past the plan's end, whatever the terms say: the row would promise a charge.
-        const chargedAgain = !single && !chargedOnce(plan);
+        const chargedAgain = trial > 0 || (!single && !chargedOnce(plan));
         return {
             step: 'review',
             view: 'review',
@@ -1053,10 +1099,16 @@ function stageScreen(props: {
                 <>
                     {merchant}
                     <h2 id={titleId}>{plan.name}</h2>
-                    <Price plan={plan} every={every} single={single} />
+                    <Price plan={plan} every={every} single={single} trial={trial} />
                     {view.notice ? (
                         <p data-mesub-notice="" role="status">
                             {view.notice}
+                        </p>
+                    ) : null}
+                    {/* The plan's screen promised one: a return, or this checkout, has none. */}
+                    {trial === 0 && trialDays(plan) > 0 ? (
+                        <p data-mesub-notice="" role="status">
+                            {TRIAL.notThisTime}
                         </p>
                     ) : null}
                     {/* Few facts: the price is above, and the wallet shows the SOL it costs, if any. */}
@@ -1076,8 +1128,8 @@ function stageScreen(props: {
                         ) : null}
                         {chargedAgain ? (
                             <div data-mesub-row="">
-                                <dt>Next charge</dt>
-                                <dd>{moment(nextCharge.toISOString())}</dd>
+                                <dt>{trial > 0 ? TRIAL.firstCharge : 'Next charge'}</dt>
+                                <dd>{moment(nextCharge)}</dd>
                             </div>
                         ) : null}
                         {ends ? (
@@ -1116,17 +1168,21 @@ function stageScreen(props: {
                     </details>
                     {/* Last before the button: what clicking it starts. */}
                     <p data-mesub-footnote="">
-                        Two approvals in {wallet.name}: the terms, then the payment.{' '}
-                        {single ? 'Nothing more is charged.' : 'Cancel anytime.'}
+                        {words.approvals(wallet.name)}{' '}
+                        {trial > 0
+                            ? TRIAL.cancelBefore(trial)
+                            : single
+                              ? 'Nothing more is charged.'
+                              : 'Cancel anytime.'}
                     </p>
                     <button
                         type="button"
                         data-mesub-submit=""
                         title={exact}
-                        data-mesub-fit={fit(price)}
+                        data-mesub-fit={trial > 0 ? undefined : fit(price)}
                         onClick={() => props.onSign(view.signer, view.prepared)}
                     >
-                        Sign and pay {price}
+                        {words.go(price)}
                     </button>
                     <button type="button" data-mesub-cancel="" onClick={props.onClose}>
                         Cancel
@@ -1151,7 +1207,7 @@ function stageScreen(props: {
                 body: (
                     <>
                         <Hero kind="wait" icon={wallet.icon} />
-                        <h2 id={titleId}>Preparing the payment</h2>
+                        <h2 id={titleId}>{words.preparing}</h2>
                         {notice}
                         <p data-mesub-notice="" role="status" aria-busy="true">
                             Nothing to approve yet
@@ -1171,14 +1227,12 @@ function stageScreen(props: {
                 <>
                     <Hero kind="wait" icon={wallet.icon} />
                     <h2 id={titleId}>
-                        {terms ? 'Sign the terms' : 'Approve the payment'} in {wallet.name}
+                        {terms ? 'Sign the terms' : words.approve} in {wallet.name}
                     </h2>
                     <p title={terms ? undefined : exact}>
                         {terms
                             ? 'Step 1 of 2: a message, it moves nothing.'
-                            : single
-                              ? `Step 2 of 2: ${price} now, a single charge.`
-                              : `Step 2 of 2: ${price} now, then ${price} ${every}.`}
+                            : words.step2(price, every, single)}
                     </p>
                     {notice}
                     <button type="button" data-mesub-cancel="" onClick={props.onClose}>
@@ -1216,7 +1270,15 @@ function stageScreen(props: {
     }
 
     // Signed as one charge: no next one is announced, whatever came back.
-    const nextCharge = view.single ? null : moment(view.subscription.next_charge_at);
+    const nextCharge = view.single || trialing ? null : moment(view.subscription.next_charge_at);
+    // In its trial: free until then, when the first charge comes.
+    const freeUntil = trialing
+        ? moment(
+              view.subscription.access_until ??
+                  view.subscription.trial_ends_at ??
+                  view.subscription.next_charge_at,
+          )
+        : null;
     // One charge: access stops at the plan's end, written as it was before signing.
     const accessUntil = view.single ? (ends ?? moment(view.subscription.access_until)) : null;
     const manage = manageLink(props.manageUrl, view.cancelUrl);
@@ -1227,13 +1289,17 @@ function stageScreen(props: {
         body: (
             <>
                 <Hero kind="check" />
-                <h2 id={titleId}>You are subscribed</h2>
-                <p title={exact}>
-                    {plan.name}, {price} {every}
-                </p>
+                <h2 id={titleId}>{words.done}</h2>
+                <p title={exact}>{words.summary(plan.name, price, every)}</p>
                 <dl data-mesub-summary="">
+                    {freeUntil ? (
+                        <div data-mesub-row="">
+                            <dt>{TRIAL.freeUntil}</dt>
+                            <dd>{freeUntil}</dd>
+                        </div>
+                    ) : null}
                     <div data-mesub-row="">
-                        <dt>Paid today</dt>
+                        <dt>{trialing ? TRIAL.firstCharge : 'Paid today'}</dt>
                         <dd title={exact}>
                             {price}
                             {planUsd(plan) ? <small>{planUsd(plan)}</small> : null}
@@ -1260,7 +1326,7 @@ function stageScreen(props: {
                     </div>
                     {view.signature ? (
                         <div data-mesub-row="">
-                            <dt>Receipt</dt>
+                            <dt>{words.transaction}</dt>
                             <dd>
                                 <Explorer signature={view.signature} chain={chain} label="View" />
                             </dd>

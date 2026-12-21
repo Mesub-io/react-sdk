@@ -2,7 +2,7 @@ import { brief, grouped, tokenOf, type Brief } from './format';
 import type { MesubPayment, MesubPlan, MesubSubscription } from './types';
 
 /** Statuses of a subscription worth opening first: something is still running or owed. */
-const LIVE = ['active', 'unpaid', 'cancelled', 'stopped'];
+const LIVE = ['trialing', 'active', 'unpaid', 'cancelled', 'stopped'];
 
 /** Nothing to manage: checkouts nobody signed, and rows a newer one replaced. */
 const NOT_ONE = ['pending', 'expired', 'failed', 'superseded'];

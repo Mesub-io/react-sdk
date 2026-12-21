@@ -157,9 +157,12 @@ describe('a checkout that starts a free trial', () => {
         expect(said()).toContain('Free for 7 days');
         expect(said()).toContain('then 10 USDC every 30 days');
         expect(said()).toContain('Cancel anytime before day 7 and nothing is charged.');
+        // Before the wallet is known: one that comes back has no trial.
+        expect(screen.getByText('For new subscribers')).toBeTruthy();
         expect(said()).not.toMatch(PAID_WORDS);
 
         await toReview();
+        expect(said()).not.toContain('For new subscribers');
         expect(rows()).toEqual(['Pays from: Wa11…1111', `First charge: ${moment(ends)}`]);
         expect(said()).toContain(
             'Two approvals in Fake Wallet: the terms, then the subscription. Cancel anytime before day 7 and nothing is charged.',
@@ -742,6 +745,30 @@ describe('a trial in the list and in Manage', () => {
         );
     });
 
+    it('says why one resumed after its trial does not run, with Cancel and no Resume', async () => {
+        const row = trialing({
+            status: 'stopped',
+            stop_reason: 'trial_over',
+            access: false,
+            next_charge_at: null,
+            trial_ends_at: iso(-2),
+            resume_until: null,
+        });
+        list([row]);
+        const item = await screen.findByRole('listitem');
+
+        expect(item.textContent).toContain(
+            "Stopped: you resumed it after its free trial had ended, so it gives no access and Mesub charges nothing. The plan's owner could still charge it until you cancel it.",
+        );
+        expect(item.textContent).toContain('To come back, subscribe again');
+        expect(item.textContent).not.toContain('missed');
+        expect(within(item).queryByRole('button', { name: 'Resume' })).toBeNull();
+
+        fireEvent.click(within(item).getByRole('button', { name: 'Cancel' }));
+        expect(said()).toContain("until then, the plan's owner could still charge it");
+        expect(said()).not.toContain('Nothing more is charged');
+    });
+
     it('says who stopped it when a resume is refused for that', async () => {
         list([trialing({ status: 'cancelled', next_charge_at: null })], {
             'POST /subscriptions/sub_1/resume': () =>
@@ -799,6 +826,165 @@ describe('a trial in the list and in Manage', () => {
         );
         expect(cancelled).not.toContain('until you cancel');
         expect(cancelled).not.toContain('Nothing more is charged');
+    });
+});
+
+describe('resume_until, how long a cancellation can be taken back', () => {
+    /** Paid on day 7, cancelled on day 15: resumed until day 30, access until day 37. */
+    const cancelledPaid = (overrides: Partial<MesubSubscription> = {}) =>
+        subscription({
+            status: 'cancelled',
+            next_charge_at: null,
+            trial_ends_at: iso(-8),
+            current_period_start: iso(-8),
+            current_period_end: iso(22),
+            access_until: iso(22),
+            closable: false,
+            closable_from: iso(15),
+            resume_until: iso(15),
+            ...overrides,
+        });
+
+    function list(held: MesubSubscription[]) {
+        const fetch = server({
+            'GET /plans/pro': () => json(200, withTrial),
+            'GET /subscriptions': () => json(200, { subscriptions: held }),
+        });
+        registerWallet({ connected: true });
+        render(
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <ManageSubscriptions />
+            </MesubProvider>,
+        );
+        return fetch;
+    }
+    const item = () => screen.findByRole('listitem');
+
+    it('offers Resume until that date, then nothing while the access still runs', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const row = cancelledPaid();
+        list([row]);
+        const card = await item();
+        const access = moment(row.access_until);
+        expect(within(card).getByRole('button', { name: 'Resume' })).toBeTruthy();
+        expect(card.textContent).toContain(
+            `Resume before ${moment(row.resume_until)} to keep the subscription.`,
+        );
+        // Closing waits for the access that was paid.
+        expect(within(card).getByText('Close from').nextElementSibling!.textContent).toBe(access);
+
+        // The page stays open: day 30 passes, then day 37.
+        await act(() => vi.advanceTimersByTimeAsync(15 * DAY + 5_000));
+        expect(within(card).queryByRole('button')).toBeNull();
+        expect(within(card).getByText('Access until')).toBeTruthy();
+        expect(card.textContent).toContain(
+            'It can no longer be resumed, and you keep access until',
+        );
+
+        await act(() => vi.advanceTimersByTimeAsync(7 * DAY + 5_000));
+        expect(within(card).getByRole('button', { name: 'Close' })).toBeTruthy();
+    });
+
+    it('offers no Close either while access runs, once the chain would allow it', async () => {
+        list([cancelledPaid({ closable: true, closable_from: null, resume_until: null })]);
+        const card = await item();
+
+        expect(within(card).queryByRole('button')).toBeNull();
+        expect(card.textContent).not.toContain('Cancelled, and over');
+    });
+
+    it('keeps the paid access on screen when it is served as ended meanwhile', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const { resume_until: _, ...row } = cancelledPaid({
+            status: 'ended',
+            end_reason: 'cancelled',
+            closable: true,
+            closable_from: null,
+            access_until: iso(7),
+        });
+        list([row]);
+        const card = await item();
+        const until = moment(row.access_until);
+        expect(within(card).queryByRole('button')).toBeNull();
+        expect(within(card).getByText('Access until').nextElementSibling!.textContent).toBe(until);
+        expect(card.textContent).toContain(`Ended. You keep access until ${until}.`);
+
+        await act(() => vi.advanceTimersByTimeAsync(7 * DAY + 5_000));
+        expect(within(card).getByRole('button', { name: 'Close' })).toBeTruthy();
+    });
+
+    it('guesses no Close on a cancelled trial whose date the server does not know', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const row = trialing({
+            status: 'cancelled',
+            next_charge_at: null,
+            trial_ends_at: iso(1),
+            resume_until: iso(1),
+        });
+        list([row]);
+        const card = await item();
+
+        await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
+        expect(within(card).queryByRole('button')).toBeNull();
+        expect(card.textContent).toContain(
+            'Your free trial is over. To come back, subscribe again',
+        );
+    });
+
+    it('takes the button out of a window left open', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const row = cancelledPaid({ resume_until: iso(1) });
+        const fetch = list([row]);
+        fireEvent.click(within(await item()).getByRole('button', { name: 'Resume' }));
+        expect(said()).toContain(`Charges start again on ${moment(row.access_until)}, as before.`);
+
+        await act(() => vi.advanceTimersByTimeAsync(DAY + 5_000));
+        const dialog = within(screen.getByRole('dialog'));
+        expect(said()).toContain('It can no longer be resumed, and you keep access until');
+        expect(dialog.queryByRole('button', { name: 'Resume subscription' })).toBeNull();
+        expect(dialog.getByRole('button', { name: 'Done' })).toBeTruthy();
+        expect(made(fetch)).not.toContain('POST /subscriptions/sub_1/resume');
+    });
+
+    it('reads null as no Resume, and an absent one as an older server does', async () => {
+        const { resume_until: _, ...older } = cancelledPaid({ id: 'sub_2' });
+        list([cancelledPaid({ resume_until: null }), older]);
+        await screen.findByRole('list', { name: 'Your subscriptions' });
+        const [none, before] = screen.getAllByRole('listitem');
+
+        expect(within(none!).queryByRole('button')).toBeNull();
+        expect(none!.textContent).toContain('It can no longer be resumed');
+        expect(within(before!).getByRole('button', { name: 'Resume' })).toBeTruthy();
+        expect(before!.textContent).toContain('Cancelled. Resume before the end to keep it.');
+    });
+
+    it('goes by that date on a trial longer than a period', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const row = trialing({
+            status: 'cancelled',
+            next_charge_at: null,
+            trial_ends_at: iso(10),
+            resume_until: iso(3),
+        });
+        list([row]);
+        const card = await item();
+        expect(card.textContent).toContain(
+            `Cancelled during the free trial: nothing is charged. Resume before ${moment(row.resume_until)}`,
+        );
+
+        await act(() => vi.advanceTimersByTimeAsync(3 * DAY + 5_000));
+        expect(within(card).queryByRole('button')).toBeNull();
+        expect(card.textContent).toContain('It can no longer be resumed');
+    });
+
+    it('never offers it on a late one, nor on one the merchant stopped', async () => {
+        list([
+            cancelledPaid({ access: false }),
+            cancelledPaid({ id: 'sub_2', stop_reason: 'merchant' }),
+        ]);
+        await screen.findByRole('list', { name: 'Your subscriptions' });
+
+        expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
     });
 });
 

@@ -74,10 +74,11 @@ export type MesubBlockedReason =
 /**
  * Why a `stopped` one stopped (Mesub-io/backend#402): every retry failed, the
  * Free date to pay by passed, the wallet closed the account that lets Mesub
- * charge it, for good, or the merchant stopped it. A newer one may come.
+ * charge it, for good, the merchant stopped it, or the wallet resumed it on
+ * its own once its free trial was over (`trial_over`). A newer one may come.
  */
 export type MesubStopReason =
-    'out_of_retries' | 'retry_deadline_passed' | 'authority_closed' | 'merchant';
+    'out_of_retries' | 'retry_deadline_passed' | 'authority_closed' | 'merchant' | 'trial_over';
 
 /** A subscription of the signed-in customer, as `GET /subscriptions` lists it. */
 export interface MesubSubscription {
@@ -128,6 +129,10 @@ export interface MesubSubscription {
     // When its free trial ends, kept once it did. Null without one, and while it is
     // `pending`; absent from an older server.
     trial_ends_at?: string | null;
+    // On a cancelled one, until when it can be resumed: it can stop before `access_until`.
+    // Null when it cannot be any more. Absent from an older server, which does not say:
+    // read by its access, never as null.
+    resume_until?: string | null;
     created_at: string;
     // When it was set up on Solana: with its first payment, or at the start of its trial.
     confirmed_at: string | null;

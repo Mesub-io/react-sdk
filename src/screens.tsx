@@ -95,12 +95,15 @@ export function Price({
     every,
     single,
     trial,
+    offered = false,
 }: {
     plan: Token & Pick<MesubPlan, 'amount_display' | 'amount_usd'>;
     every: string;
     single: boolean;
     // The days of its free trial, 0 for none: they come first, the amount after.
     trial: number;
+    // Before the wallet is known: the trial is said to be for new subscribers.
+    offered?: boolean;
 }) {
     const usd = planUsd(plan);
     const note = unverifiedNote(plan);
@@ -113,6 +116,7 @@ export function Price({
                 <>
                     <strong data-mesub-fit={fit(TRIAL.free(trial))}>{TRIAL.free(trial)}</strong>
                     <span title={price.title}>{TRIAL.after(price.text, every)}</span>
+                    {offered ? <small data-mesub-new-only="">{TRIAL.newOnly}</small> : null}
                 </>
             ) : (
                 <>

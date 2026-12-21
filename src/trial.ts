@@ -281,6 +281,11 @@ export interface CheckoutWords {
     pending: string;
     notLanded: string;
     noAnswer: string;
+    /** Opened again while the last send has no outcome: checked before anything new is signed. */
+    before: string;
+    /** It landed, and is not the subscription asked for: the title, and whom to see first. */
+    odd: string;
+    contact(merchant: string): string;
     busy(wait: string): string;
     /** Settled, and nothing landed. */
     failed: string;
@@ -306,6 +311,9 @@ const PAID: CheckoutWords = {
         'The transaction has not landed yet. Wait a moment, then check again: nothing is paid twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: nothing is paid twice.',
+    before: 'Your last payment for this plan got no answer. Check what became of it before you pay again.',
+    odd: 'Something went wrong after the payment',
+    contact: (merchant) => `Contact ${merchant} before you pay again.`,
     busy: (wait) =>
         `Too many payments are being sent at once. Wait ${wait}, then check again: the same payment is sent, never a second one.`,
     failed: 'Payment did not go through',
@@ -329,6 +337,9 @@ const FREE = (days: number): CheckoutWords => ({
         'The transaction has not landed yet. Wait a moment, then check again: you are never subscribed twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: you are never subscribed twice.',
+    before: 'Your last try to start this free trial got no answer. Check what became of it before you start again.',
+    odd: 'Something went wrong with your free trial',
+    contact: (merchant) => `Contact ${merchant} before you start again.`,
     busy: (wait) =>
         `Too many requests are being sent at once. Wait ${wait}, then check again: the same transaction is sent, never a second one.`,
     failed: 'Your free trial did not start',

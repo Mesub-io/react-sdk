@@ -1,6 +1,6 @@
 import { useWallets, type UiWallet } from '@wallet-standard/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { routeMissing, signedOut } from './api';
+import { routeMissing, signedOut, unsaid } from './api';
 import { useMesubInternal } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
@@ -84,6 +84,9 @@ type View =
 const FIND_TIMEOUT_MS = 4_000;
 const SAFE = 'Nothing changed.';
 const PENDING = 'The transaction may still land.';
+/** Said once it left: the session does not say what became of it. */
+const SIGN_IN_ELSEWHERE =
+    'You are not signed in on this site any more. Sign in in another tab, then check again.';
 
 const WORDS: Record<MesubAction, { ask: string; go: string; keep: string; done: string }> = {
     cancel: {
@@ -154,7 +157,8 @@ function unsettled(action: MesubAction, settled: Settled): Failure {
         step: 'confirming',
         title: 'It did not go through',
         message: settled.reason,
-        moved: 'safe',
+        // Only a failure on chain is known to change nothing. Another code says what it says.
+        moved: !code || code === 'transaction_failed' ? 'safe' : null,
         action: 'retry',
         icon: 'wallet',
     };
@@ -264,13 +268,36 @@ const BOUNDS = ['sponsor_attempts_reached', 'sponsor_failures_reached'];
 const bounded = (error: unknown) =>
     error instanceof MesubClientError && error.code !== null && BOUNDS.includes(error.code);
 
+/** Mesub's refusals of a transaction it did not send, nor will. */
+const NEVER_SENT = [
+    'transaction_expired',
+    'transaction_refused',
+    'transaction_used',
+    'transaction_not_built',
+    'not_our_transaction',
+    'sponsor_refused',
+];
+
+const IN_DOUBT: Failure = {
+    step: 'confirming',
+    title: 'Still confirming',
+    message: 'Mesub may have sent it. Wait a minute, then check again.',
+    moved: 'pending',
+    action: 'check',
+    icon: 'wallet',
+};
+
 /**
  * What a submit refused or left unknown comes to (Mesub-io/backend#742). Unknown:
  * the same signed transaction is submitted again, which Mesub settles, never
  * signs twice. A refusal sent nothing: a new transaction, or, past Mesub's
  * daily bound, nothing more for now.
  */
-function submitFailure(action: MesubAction, error: unknown): Failure {
+function submitFailure(action: MesubAction, error: unknown, lost: boolean): Failure {
+    // After a send that got no answer, only Mesub's own word on that transaction ends it.
+    if (lost && !(error instanceof MesubClientError && NEVER_SENT.includes(error.code ?? ''))) {
+        return { ...IN_DOUBT, message: signedOut(error) ? SIGN_IN_ELSEWHERE : IN_DOUBT.message };
+    }
     // A server whose @mesub/node predates the route: trying again cannot help.
     if (routeMissing(error)) {
         return {
@@ -284,20 +311,9 @@ function submitFailure(action: MesubAction, error: unknown): Failure {
     }
     const status = error instanceof MesubClientError ? error.status : null;
     const code = error instanceof MesubClientError ? error.code : null;
-    const unknown =
-        status === null ||
-        code === 'submit_in_progress' ||
-        (status >= 500 && code !== 'sponsor_unavailable');
-    if (unknown) {
-        return {
-            step: 'confirming',
-            title: 'Still confirming',
-            message: 'Mesub may have sent it. Wait a minute, then check again.',
-            moved: 'pending',
-            action: 'check',
-            icon: 'wallet',
-        };
-    }
+    // A limit counted before anything was sent, and Kora down: nothing left.
+    const unsent = code === 'sponsor_unavailable' || status === 429;
+    if (code === 'submit_in_progress' || (unsaid(error) && !unsent)) return IN_DOUBT;
     return {
         step: 'confirming',
         title: bounded(error) ? `Cannot ${action} it now` : 'It did not go through',
@@ -346,6 +362,8 @@ export function Manage({
     const attempt = useRef(0);
     const shown = useRef<View>(view);
     const checkingNow = useRef(false);
+    // A submit of the transaction signed got no answer that says what became of it.
+    const lost = useRef(false);
     const latest = useRef({ wallets, onChanged, onRefused, onDone });
     latest.current = { wallets, onChanged, onRefused, onDone };
 
@@ -491,6 +509,8 @@ export function Manage({
         }
         if (!current()) return;
 
+        // Another transaction: nothing of it was sent yet.
+        lost.current = false;
         // Picked before the build said which: a wallet may only sign, or only send.
         const needed = signsFirst ? 'solana:signTransaction' : 'solana:signAndSendTransaction';
         if (!hasFeature(signer.wallet, needed)) {
@@ -606,17 +626,17 @@ export function Manage({
             }
         } catch (error) {
             if (!current()) return;
-            if (signedOut(error)) {
-                setView({ name: 'signed-out' });
-                return;
-            }
+            // The wallet sent it: a sign-in lost since, a limit, or a page that is not the routes'
+            // does not say it did not land. Only Mesub's own refusal of the confirm ends it.
             const status = error instanceof MesubClientError ? error.status : null;
-            const refused = status !== null && status < 500;
+            const code = error instanceof MesubClientError ? error.code : null;
+            const refused =
+                !unsaid(error) && code !== null && ![401, 403, 404].includes(status ?? 0);
             fail(
                 refused
                     ? {
                           step: 'confirming',
-                          title: `Cannot ${action} it`,
+                          title: 'Could not confirm it',
                           message: messageOf(error),
                           moved: null,
                           action: 'close',
@@ -625,7 +645,9 @@ export function Manage({
                     : {
                           step: 'confirming',
                           title: 'Still confirming',
-                          message: `If ${signer.wallet.name} shows the transaction as sent, wait a minute, then check again.`,
+                          message: signedOut(error)
+                              ? SIGN_IN_ELSEWHERE
+                              : `If ${signer.wallet.name} shows the transaction as sent, wait a minute, then check again.`,
                           moved: 'pending',
                           action: 'check',
                           icon: 'wallet',
@@ -646,7 +668,8 @@ export function Manage({
             if (!current()) return;
             if (settled.reason) {
                 const failure = unsettled(action, settled);
-                fail(failure, signer, null, undefined, failure.moved === 'pending' ? signed : null);
+                lost.current = failure.moved === 'pending';
+                fail(failure, signer, null, undefined, lost.current ? signed : null);
                 return;
             }
             if (latest.current.onDone) latest.current.onDone(settled.subscription);
@@ -660,13 +683,14 @@ export function Manage({
             }
         } catch (error) {
             if (!current()) return;
-            if (signedOut(error)) {
+            if (signedOut(error) && !lost.current) {
                 setView({ name: 'signed-out' });
                 return;
             }
-            const failure = submitFailure(action, error);
+            const failure = submitFailure(action, error, lost.current);
+            lost.current = failure.moved === 'pending';
             // Perhaps sent: the lists may be out of date.
-            if (failure.moved === 'pending') latest.current.onChanged(null);
+            if (lost.current) latest.current.onChanged(null);
             fail(failure, signer, null, undefined, failure.moved === 'pending' ? signed : null);
         }
     }

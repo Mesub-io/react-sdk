@@ -1769,8 +1769,8 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(bodies(fetch, FRESH)).toHaveLength(1);
     });
 
-    it("shows Mesub's sentence for a code it does not know", async () => {
-        setup({ overrides: { [SUBMIT]: unsettled('subscription_mismatch') } });
+    it("shows Mesub's sentence for a code it does not know, and promises nothing on the money", async () => {
+        setup({ overrides: { [SUBMIT]: unsettled('named_later') } });
 
         const dialog = await toReview();
         sign();
@@ -1779,7 +1779,37 @@ describe('a fresh transaction, once the terms are signed', () => {
             await within(dialog).findByRole('heading', { name: 'Payment did not go through' }),
         ).toBeTruthy();
         expect(within(dialog).getByRole('alert').textContent).toBe('Reworded any day.');
+        expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
     });
+
+    it('says nothing was charged when it failed on chain', async () => {
+        setup({ overrides: { [SUBMIT]: unsettled('transaction_failed') } });
+
+        const dialog = await toReview();
+        sign();
+
+        await within(dialog).findByRole('heading', { name: 'Payment did not go through' });
+        expect(within(dialog).getByText('Nothing was charged.')).toBeTruthy();
+    });
+
+    it.each(['earlier_subscription_running', 'subscription_remade', 'subscription_mismatch'])(
+        'offers no other try on a payment that did land: %s',
+        async (code) => {
+            setup({ overrides: { [SUBMIT]: unsettled(code) } });
+
+            const dialog = await toReview();
+            sign();
+
+            await within(dialog).findByRole('heading', {
+                name: 'Something went wrong after the payment',
+            });
+            expect(within(dialog).getByRole('alert').textContent).toBe(
+                'Reworded any day. Contact Fraise before you pay again.',
+            );
+            expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
+            expect(within(dialog).queryByRole('button', { name: /Try again|wallet/ })).toBeNull();
+        },
+    );
 });
 
 describe('transaction_expires_at: a transaction replaced before it dies', () => {

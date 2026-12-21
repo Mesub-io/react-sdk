@@ -23,6 +23,8 @@ export interface ManageRequest {
 /** What the provider hands to the hooks and the dialogs. Not part of the public API. */
 export interface MesubInternal {
     api: MesubApi;
+    // Where the merchant's routes are: what a send without an outcome is kept under.
+    endpoint: string;
     chain: SolanaChain;
     // Set on the widget as data-mesub-theme; undefined leaves it to an ancestor.
     theme: MesubTheme | undefined;

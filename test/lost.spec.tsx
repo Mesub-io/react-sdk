@@ -1,0 +1,516 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode, useState } from 'react';
+import { ManageSubscriptions, MesubProvider, SubscribeButton } from '../src';
+import { forgetSends } from '../src/sends';
+import {
+    bodies,
+    checkout,
+    ENDPOINT,
+    json,
+    made,
+    never,
+    OTHER_WALLET,
+    plan,
+    prepared,
+    refusal,
+    server,
+    subscription,
+    TX_BASE64,
+    type Handler,
+} from './helpers';
+import { registerWallet } from './wallets';
+
+/**
+ * A payment that may have been taken is never said unpaid, nor paid a second
+ * time: a submit left without an answer is checked, whatever comes next, until
+ * Mesub says what became of it.
+ */
+
+const SUBMIT = 'POST /subscriptions/sub_1/submit';
+const READ = 'GET /subscriptions/sub_1';
+const html = (status: number) =>
+    new Response('<h1>Sign in</h1>', { status, headers: { 'Content-Type': 'text/html' } });
+const paid = () => json(201, { subscription: subscription() });
+const down: Handler = () => html(504);
+
+function mount(submit: Handler, overrides: Record<string, Handler> = {}, strict = false) {
+    let answer = submit;
+    const fetch = server(
+        checkout({
+            'GET /plans/pro': () => json(200, plan),
+            'GET /plans/team': () => json(200, { ...plan, slug: 'team', name: 'Team' }),
+            'POST /subscriptions': () => json(201, prepared()),
+            [SUBMIT]: (body) => answer(body),
+            ...overrides,
+        }),
+    );
+    const onSubscribed = vi.fn();
+    const first = registerWallet();
+    const second = registerWallet({ name: 'Second Wallet', address: OTHER_WALLET });
+    let show!: (next: { slug?: string; page?: boolean }) => void;
+    function Site() {
+        const [at, setAt] = useState<{ slug?: string; page?: boolean }>({});
+        show = (next) => act(() => setAt(next));
+        return at.page === false ? null : (
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <SubscribeButton plan={at.slug ?? 'pro'} onSubscribed={onSubscribed} />
+            </MesubProvider>
+        );
+    }
+    const view = render(strict ? <StrictMode children={<Site />} /> : <Site />);
+    return {
+        fetch,
+        onSubscribed,
+        first,
+        second,
+        view,
+        show: (next: { slug?: string; page?: boolean }) => show(next),
+        answers: (next: Handler) => (answer = next),
+        submits: () => bodies(fetch, SUBMIT),
+    };
+}
+
+const said = () => screen.getByRole('dialog').textContent ?? '';
+const press = async (name: string | RegExp) =>
+    fireEvent.click(await screen.findByRole('button', { name }));
+const heading = (name: string) => screen.findByRole('heading', { name });
+const open = () => press('Subscribe');
+const close = async () => {
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+};
+
+async function pay() {
+    await open();
+    await press('Continue with a wallet');
+    await press(/Fake Wallet/);
+    await press('Sign and pay 2 USDC');
+}
+
+/** In doubt: nothing said unpaid, and no way to a new signature nor to another wallet. */
+function inDoubt() {
+    expect(said()).toContain('Payment may be pending.');
+    expect(said()).not.toContain('Nothing was charged');
+    const names = within(screen.getByRole('dialog'))
+        .getAllByRole('button')
+        .map((button) => button.textContent || button.getAttribute('aria-label'));
+    expect(names).toEqual(['Close', 'Check again']);
+}
+
+/** Checked again: the same bytes, and the payment found. */
+async function found(site: ReturnType<typeof mount>) {
+    site.answers(paid);
+    await press('Check again');
+    await heading('You are subscribed');
+    const sent = site.submits();
+    expect(new Set(sent.map((body) => JSON.stringify(body))).size).toBe(1);
+    expect(site.first.signTransaction).toHaveBeenCalledTimes(1);
+    expect(site.second.signTransaction).not.toHaveBeenCalled();
+    expect(bodies(site.fetch, 'POST /subscriptions')).toHaveLength(1);
+    await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
+}
+
+describe('a submit that got no answer, then one that says nothing of it', () => {
+    it.each<[string, Handler]>([
+        ['a 401, the session over', () => refusal(401, 'unauthenticated', 'Sign in first.')],
+        ["a 403 of the site's own", () => refusal(403, 'forbidden', 'No.')],
+        ['a 403 page', () => html(403)],
+        ['a 404 of Mesub', () => refusal(404, 'subscription_not_found', 'No such subscription.')],
+        ['a 404 page', () => html(404)],
+        ['a 409 about something else', () => refusal(409, 'already_subscribed', 'Already.')],
+        ['a 409 with no code', () => html(409)],
+        ['a 429', () => refusal(429, 'rate_limited', 'Too many.', { 'Retry-After': '20' })],
+        ['a 408', () => html(408)],
+        ['a 500', () => refusal(500, 'unexpected', 'Oops.')],
+        ['a 503', () => refusal(503, 'network_unavailable', 'Down.')],
+        ['a sign-in page', () => html(200)],
+        ['JSON that is not the routes', () => json(200, { login: true })],
+        [
+            'a reason with no code',
+            () => json(201, { subscription: subscription({ status: 'pending' }), reason: 'Hm.' }),
+        ],
+        [
+            'no network',
+            () => {
+                throw new TypeError('Failed to fetch');
+            },
+        ],
+    ])('stays in doubt on %s', async (_, next) => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        inDoubt();
+
+        site.answers(next);
+        await press('Check again');
+        await waitFor(() => expect(site.submits()).toHaveLength(2));
+        await heading('Still confirming');
+        inDoubt();
+        // Twice, and it still is.
+        await press('Check again');
+        await waitFor(() => expect(site.submits()).toHaveLength(3));
+        await heading('Still confirming');
+        inDoubt();
+
+        await found(site);
+    });
+
+    it('says to sign in in another tab, and keeps the check', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.answers(() => refusal(401, 'unauthenticated', 'Sign in first.'));
+        await press('Check again');
+
+        await waitFor(() =>
+            expect(said()).toContain(
+                'You are not signed in on this site any more. Sign in in another tab, then check again.',
+            ),
+        );
+        inDoubt();
+    });
+
+    it.each([
+        [403, 'terms_expired', 'These terms expired.'],
+        [409, 'transaction_refused', 'The network refused it.'],
+        [409, 'seat_cap_reached', 'This plan is full.'],
+    ])('ends on Mesub saying it never left: %i %s', async (status, code, message) => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.answers(() => refusal(status, code, message));
+        await press('Check again');
+
+        await heading('Could not subscribe');
+        expect(said()).toContain('Nothing was charged.');
+        expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+        // Over: opened again, it starts from the plan.
+        await close();
+        await open();
+        expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
+    });
+});
+
+describe('the first submit', () => {
+    it.each<[string, Handler]>([
+        ['a 429, which the server may have sent before', () => refusal(429, 'rate_limited', 'No.')],
+        ['a 408', () => html(408)],
+        ['a page instead of JSON', () => html(200)],
+        [
+            'another submit of it being signed',
+            () => refusal(409, 'subscription_changed', 'In a moment.'),
+        ],
+    ])('is in doubt on %s', async (_, answer) => {
+        const site = mount(answer);
+        await pay();
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+    });
+
+    it('is not on a 401: the site let nothing through', async () => {
+        mount(() => refusal(401, 'unauthenticated', 'Sign in first.'));
+        await pay();
+        await heading('Sign in first');
+        expect(said()).toContain('Nothing was charged.');
+    });
+});
+
+describe('every way out of the window, and back', () => {
+    it('is asked first when the window is opened again', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        await close();
+
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        expect(said()).toContain(
+            'Your last payment for this plan got no answer. Check what became of it before you pay again.',
+        );
+        // Opened, not sent: only a click sends anything.
+        expect(site.submits()).toHaveLength(1);
+        await found(site);
+    });
+
+    it('waits for the same answer when closed while it was on its way', async () => {
+        let answer!: (response: Response) => void;
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)));
+        await pay();
+        await heading('Confirming on Solana');
+        await close();
+
+        await open();
+        await heading('Confirming on Solana');
+        expect(site.submits()).toHaveLength(1);
+        await act(async () => answer(paid()));
+        await heading('You are subscribed');
+        expect(site.submits()).toHaveLength(1);
+        expect(site.onSubscribed).toHaveBeenCalledTimes(1);
+
+        await press('Done');
+        expect(await screen.findByRole('button', { name: 'Subscribed' })).toBeTruthy();
+    });
+
+    it('tells once under StrictMode too', async () => {
+        let answer!: (response: Response) => void;
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {}, true);
+        await pay();
+        await heading('Confirming on Solana');
+        await close();
+        await open();
+        await heading('Confirming on Solana');
+        await act(async () => answer(paid()));
+
+        await heading('You are subscribed');
+        expect(site.submits()).toHaveLength(1);
+        expect(site.onSubscribed).toHaveBeenCalledTimes(1);
+    });
+
+    it('learns the end of it with the window closed', async () => {
+        let answer!: (response: Response) => void;
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)));
+        await pay();
+        await heading('Confirming on Solana');
+        await close();
+        await act(async () => answer(refusal(409, 'transaction_refused', 'Refused.')));
+
+        await open();
+        expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
+        expect(site.onSubscribed).not.toHaveBeenCalled();
+    });
+
+    it('is kept when the page of a one-page site is left and found again', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.show({ page: false });
+        site.show({ page: true });
+
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+    });
+
+    it('is kept over a reload, then checked with no wallet at hand', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        // What a reload leaves: the tab's storage, and nothing of the page.
+        site.show({ page: false });
+        forgetSends();
+        site.show({ page: true });
+
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+        expect(said()).toContain('Wa11…1111');
+    });
+
+    it('starts again from the wallets when it expired over a reload', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.show({ page: false });
+        forgetSends();
+        site.show({ page: true });
+        await open();
+        site.answers(() => refusal(409, 'transaction_expired', 'Expired.'));
+        await press('Check again');
+
+        await heading('Transaction expired');
+        expect(said()).toContain('Nothing was charged.');
+        await press('Try again');
+        await heading('Connect a wallet');
+    });
+
+    it('is kept per plan when the button changes its own', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        await close();
+
+        site.show({ slug: 'team' });
+        await open();
+        await heading('Team');
+        await close();
+
+        site.show({ slug: 'pro' });
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+    });
+
+    it('is not said unpaid when the plan cannot be read meanwhile', async () => {
+        let readable = true;
+        mount(down, {
+            'GET /plans/pro': () => (readable ? json(200, plan) : html(503)),
+        });
+        await pay();
+        await heading('Still confirming');
+        await close();
+        readable = false;
+        await open();
+
+        await waitFor(() => expect(said()).toContain('Payment may be pending.'));
+        expect(said()).not.toContain('Nothing was charged');
+    });
+
+    it('is another customer’s once Mesub knows none of theirs, long after', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        await close();
+        site.answers(() => refusal(404, 'subscription_not_found', 'No such subscription.'));
+        await open();
+        const later = Date.now() + 11 * 60_000;
+        vi.spyOn(Date, 'now').mockReturnValue(later);
+        await press('Check again');
+
+        expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
+        vi.mocked(Date.now).mockRestore();
+    });
+});
+
+describe('a subscription that moved on since its submit', () => {
+    const moved: Handler = () => refusal(409, 'not_awaiting_signature', 'Not awaiting.');
+    const row = (status: string) => () =>
+        json(200, { subscription: { ...subscription(), status }, upcoming: [], payments: [] });
+
+    it('is the one paid, when it reads so', async () => {
+        const site = mount(moved, { [READ]: row('trialing') });
+        await pay();
+        await heading('Your free trial has started');
+        await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
+    });
+
+    it('never landed, when it expired', async () => {
+        mount(moved, { [READ]: row('expired') });
+        await pay();
+        await heading('Could not subscribe');
+        expect(said()).toContain('This checkout expired. Try again for a new one.');
+        expect(said()).toContain('Nothing was charged.');
+    });
+
+    it('promises nothing when it failed, nor another try', async () => {
+        mount(moved, { [READ]: row('failed') });
+        await pay();
+        await heading('Something went wrong after the payment');
+        expect(said()).toContain('Contact Fraise before you pay again.');
+        expect(said()).not.toContain('Nothing was charged');
+        expect(screen.queryByRole('button', { name: /Try again|another wallet/ })).toBeNull();
+    });
+
+    it.each<[string, Handler]>([
+        ['still pending', row('pending')],
+        ['unreadable', () => html(502)],
+    ])('stays in doubt when it is %s', async (_, read) => {
+        mount(moved, { [READ]: read });
+        await pay();
+        await heading('Still confirming');
+        inDoubt();
+    });
+});
+
+describe('Manage, once the wallet sent it', () => {
+    const CONFIRM = 'POST /subscriptions/sub_1/cancel/confirm';
+
+    async function cancel(confirm: Handler, overrides: Record<string, Handler> = {}) {
+        let answer = confirm;
+        const fetch = server({
+            'GET /plans/pro': () => json(200, plan),
+            'GET /subscriptions': () => json(200, { subscriptions: [subscription()] }),
+            'POST /subscriptions/sub_1/cancel': () =>
+                json(201, { transaction: TX_BASE64, last_valid_block_height: '100' }),
+            [CONFIRM]: (body) => answer(body),
+            ...overrides,
+        });
+        const wallet = registerWallet({ connected: true });
+        render(
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <ManageSubscriptions />
+            </MesubProvider>,
+        );
+        await press('Cancel');
+        await press('Cancel subscription');
+        return { fetch, wallet, answers: (next: Handler) => (answer = next) };
+    }
+    const cancelled = () =>
+        json(201, { subscription: subscription({ status: 'cancelled', next_charge_at: null }) });
+
+    it.each<[string, Handler]>([
+        ['a 401', () => refusal(401, 'unauthenticated', 'Sign in first.')],
+        ["a 403 of the site's own", () => refusal(403, 'forbidden', 'No.')],
+        ['a 404 page', () => html(404)],
+        ['a 429', () => refusal(429, 'rate_limited', 'Too many.')],
+        ['a sign-in page', () => html(200)],
+        ['a 502', () => html(502)],
+    ])('keeps its signature and the check on %s', async (_, next) => {
+        const site = await cancel(next);
+        await heading('Still confirming');
+        expect(said()).toContain('The transaction may still land.');
+        expect(said()).not.toContain('Nothing changed');
+        expect(screen.getByRole('link', { name: 'View transaction' })).toBeTruthy();
+
+        site.answers(cancelled);
+        await press('Check again');
+        await heading('Subscription cancelled');
+        const sent = bodies(site.fetch, CONFIRM);
+        expect(sent[1]).toEqual(sent[0]);
+        expect(site.wallet.signAndSendTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('says what Mesub refused, and nothing of what the wallet sent', async () => {
+        await cancel(() => refusal(409, 'subscription_ended', 'It ended already.'));
+        await heading('Could not confirm it');
+        expect(said()).toContain('It ended already.');
+        expect(said()).not.toContain('Nothing changed');
+    });
+
+    it('does not say that nothing changed on a reason that says otherwise', async () => {
+        await cancel(() =>
+            json(201, {
+                subscription: subscription(),
+                reason: 'This subscription moved on meanwhile.',
+                reason_code: 'subscription_changed',
+            }),
+        );
+        await heading('It did not go through');
+        expect(said()).not.toContain('Nothing changed');
+    });
+
+    it('keeps a transaction signed only in doubt too, once a submit got no answer', async () => {
+        const SIGNED = 'POST /subscriptions/sub_1/cancel/submit';
+        let answer: Handler = () => html(504);
+        const site = await cancel(never, {
+            'POST /subscriptions/sub_1/cancel': () =>
+                json(201, {
+                    transaction: TX_BASE64,
+                    last_valid_block_height: '100',
+                    signs_first: true,
+                }),
+            [SIGNED]: (body) => answer(body),
+        });
+        await heading('Still confirming');
+        for (const next of [
+            () => refusal(401, 'unauthenticated', 'Sign in first.'),
+            () => refusal(429, 'rate_limited', 'Too many.'),
+            () => html(404),
+        ]) {
+            answer = next;
+            const before = bodies(site.fetch, SIGNED).length;
+            await press('Check again');
+            await waitFor(() => expect(bodies(site.fetch, SIGNED)).toHaveLength(before + 1));
+            await heading('Still confirming');
+            expect(said()).not.toContain('Nothing changed');
+        }
+        answer = cancelled;
+        await press('Check again');
+        await heading('Subscription cancelled');
+        expect(site.wallet.signTransaction).toHaveBeenCalledTimes(1);
+        expect(made(site.fetch)).not.toContain(CONFIRM);
+    });
+});

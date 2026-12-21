@@ -120,6 +120,7 @@ export function MesubProvider({
     const value = useMemo<MesubInternal>(
         () => ({
             api,
+            endpoint,
             chain,
             theme,
             manageUrl,
@@ -133,6 +134,7 @@ export function MesubProvider({
         }),
         [
             api,
+            endpoint,
             chain,
             theme,
             manageUrl,

@@ -68,6 +68,10 @@ export function App({ children }) {
 }
 ```
 
+Import the stylesheet after your own CSS reset. With Tailwind before 3.4.2, whose
+reset takes the background off every button, one loaded after it leaves the
+widget's buttons blank.
+
 | Prop              | What it is                                                                                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `endpoint`        | Where you mounted the routes. A path on your site, or a full URL.                                                                                           |
@@ -81,13 +85,22 @@ Requests go with `credentials: 'include'`, so your session cookie travels. If
 your login is a bearer token instead, add it in `fetch`:
 
 ```tsx
-<MesubProvider
-    endpoint="/api/mesub"
-    fetch={(url, init) =>
-        fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } })
-    }
->
+const authed = useCallback(
+    (url: string, init: RequestInit) =>
+        fetch(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } }),
+    [token],
+);
+
+<MesubProvider endpoint="/api/mesub" fetch={authed}>
 ```
+
+Keep it in `useCallback`, on what it reads: a new function is a new customer to
+the widget, which then reads everything again. Written in place, it does so at
+every render.
+
+With a cookie, nothing tells the widget that somebody else signed in. If your
+page stays mounted then (an account switcher, a team picker), key the provider
+by the customer: `<MesubProvider key={customerId} endpoint="/api/mesub">`.
 
 ## Subscribe
 
@@ -111,11 +124,14 @@ dialog, from the plan to the receipt:
    ([Wallet Standard](https://github.com/wallet-standard/wallet-standard), so
    Phantom, Solflare and the others). The one picked is asked for its account.
 3. **The review**: your server prepares the subscription
-   (`POST /subscriptions`), and the dialog shows what it costs before the wallet
-   is asked anything: the price, the next charge, the paying wallet, the deposit
-   returned when the subscription is closed, the network fee, and the terms.
-   When Mesub pays the network fee, the review shows it as the `Network fee`
-   row, in the plan's token (`costs.token_fee`).
+   (`POST /subscriptions`), and the dialog shows the price, the next charge as
+   the terms date it, the paying wallet and the terms, before the wallet is asked
+   anything. The SOL it costs, a deposit returned when the subscription is closed
+   and the network fee, is on the wallet's own screen. When Mesub pays the
+   network fee, the review shows what the wallet pays back as the `Network fee`
+   row, in the plan's token (`costs.token_fee`). When the terms say that the
+   transaction ends other subscriptions of the wallet, that line is shown above
+   the button too, not only among the terms.
    From here to the receipt, the terms decide whether it is a single charge
    (`Amount: 2 USDC, a single charge`): no next charge is shown then, only the
    end of the access.
@@ -171,8 +187,9 @@ import { ManageButton } from '@mesub/react';
 A button, like `SubscribeButton`: it opens the customer's subscription to that
 plan in the Mesub window. One subscription, not a list: how it stands, what is
 charged next, the latest payments with their receipts, and the one thing it
-allows now (cancel, resume or close). Leave `plan` out to open the customer's
-live subscription whatever its plan. Pass children to word the button your way.
+allows now (cancel, resume or close). With several, it is one that will still be
+charged, before one cancelled or stopped, before one that ended. Leave `plan` out
+to open the customer's subscription whatever its plan. Pass children to word the button your way.
 
 The payments and the next charge come from `GET /subscriptions/:id` of the
 routes; on a server that predates it, the window stands without them.
@@ -221,7 +238,8 @@ customer pays the missed period at once, with nothing to sign, through
 `POST /subscriptions/:id/retry` of the routes (`subscriptions.retry` of
 `@mesub/node`). Not on a paused one, on a wallet that no longer approves it,
 nor past its date to pay by. What came of it is said under the button: the
-payment on its way, or why not (a short wallet spends no retry). On Free,
+payment on its way, or why not (a short wallet spends no retry). The list is
+then read again for a minute, until it shows the payment. On Free,
 where Mesub does not try again on its own, the card shows that date to pay by.
 
 When the server could not read a subscription's past payments, its window
@@ -318,6 +336,13 @@ own id or their email, never by a wallet.
 Each one has its own screen, and says whether anything moved: "Nothing was
 charged." (or "Nothing changed.") only when nothing can have landed.
 
+A payment sent with no answer is never followed by a second one. Its outcome
+stays "Payment may be pending", with Check again as the only way on, until Mesub
+says what became of it: a sign-in lost since, a 403, a 404, a 429, a 5xx or a
+page of your site's says nothing of it. It is kept by the tab (`sessionStorage`):
+closing the window, leaving the page or reloading it does not forget it, and
+Subscribe opens on it again.
+
 - **Nobody signed in on your site** (your routes answer 401): the dialog says
   to sign in first and offers nothing to sign; the list says to sign in.
 - **No wallet installed**: links to Phantom and Solflare, and Reload.
@@ -337,10 +362,22 @@ charged." (or "Nothing changed.") only when nothing can have landed.
   `nothing_landed` on submit, or `cancellation_not_landed`,
   `resume_not_landed` and `close_not_landed` on a confirm: the transaction may
   still land, so it says so and offers Check again, which sends nothing new.
-  Any other code: Mesub's reason, as written, and Try again.
-- **Mesub refuses** (409: already subscribed, not enough to pay the first
-  period, plan closed...): its message, as written. A 403 `wallet_mismatch`
-  asks for another wallet, a 429 says how long to wait.
+  `transaction_failed`: nothing was charged, and Try again. A code that says a
+  payment did land (`earlier_subscription_running`, `subscription_remade`,
+  `subscription_mismatch`): Mesub's reason and whom to contact, with no other
+  try. Any other code: Mesub's reason, as written, and Try again, with no word on
+  the money.
+- **Mesub refuses** to prepare it (409: already subscribed, not enough to pay
+  the first period, plan closed...): its message, as written, but for those it
+  words for you, the merchant (`lifetime_access_held`, `stopped_by_merchant`,
+  the refusals of a trial), said to the customer instead. A 403
+  `wallet_mismatch` asks for another wallet, a 429 says how long to wait.
+- **The plan cannot be read**: "Plan not found" on a 404 only; a 429 or a 5xx
+  offers Try again.
+- **The customer's clock is wrong**: times are counted on your server's, from
+  the `Date` header. Your routes on another origin hide it from the browser
+  unless you send `Access-Control-Expose-Headers: Date`: without it, a clock
+  that is ahead costs one more approval, never the subscription.
 - **The network fails or times out**: 15 seconds on reads and builds, with Try
   again. Submit and the confirms wait 90 seconds for the chain; past that, or
   on a 5xx, the outcome is unknown: "Payment may be pending" and Check again,
@@ -382,9 +419,10 @@ pnpm typecheck
 pnpm lint
 pnpm build         # dist/, ESM and CJS, with declaration files
 pnpm check:exports # resolves through import and require, starts with 'use client'
+pnpm check:next    # builds a new Next.js app with it
 ```
 
-The pre-push hook runs all of it, as CI does. [`playground/`](./playground)
+CI runs all of it, the pre-push hook all but the last. [`playground/`](./playground)
 runs the widget against a local back, with a merchant server that mounts the
 routes.
 

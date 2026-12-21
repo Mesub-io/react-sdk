@@ -40,6 +40,40 @@ those of Mesub-io/react-sdk.
 - A subscription its merchant stopped says so, and until when access runs; it
   cannot be resumed, even once cancelled, and subscribing again
   (`stopped_by_merchant`) says to contact the merchant.
+- **A payment left without an answer is never followed by a second one.** Once a
+  submit got no answer, only Mesub's own word on that transaction ends "Payment
+  may be pending". A 401, 403, 404, 429 or a sign-in page on Check again used to
+  say "Nothing was charged." and offer another wallet. The tab remembers it over a
+  closed window, a page left and a reload. Same for a cancel, resume or close the
+  wallet sent.
+- Builds in a new Next.js app: `next build` failed with `cacheComponents`, on by
+  default, on `SubscribeButton` and `ManageSubscriptions`.
+- Works in a Radix or shadcn/ui dialog, where clicks and scrolls were lost. The
+  focus goes back to the button when the window closes.
+- The review's next charge is the date the terms name: for a customer who comes
+  back, it can be days away, not a period.
+- When the transaction ends other subscriptions of the wallet, the review says so
+  above the button, in the words of the terms.
+- A computer whose clock is minutes ahead can subscribe.
+- An error thrown by your `onSubscribed` reaches your console, and no longer
+  shows a payment made as pending. It is called once per subscription.
+- "Nothing was charged." is no longer said beside a reason that says a payment
+  landed; "Plan not found" is said on a 404 only.
+- A customer with lifetime access is told so in their words.
+- `SubscribeButton` and `BuyButton` follow a change of `plan` or `offer`;
+  `BuyButton` can be pressed again after the way back from the checkout.
+- `ManageButton` opens a subscription that will be charged before one that was
+  cancelled.
+- After Pay now, the list is read again for a minute, and shows the payment.
+- Cancelling once the paid period is over promises no date of access. A parked
+  subscription that was cancelled says so, a card says when access is off, and a
+  cancelled one that was paid up speaks of no missed payment.
+- One stopped for good whose deposit Mesub paid offers Cancel, the only way to
+  close it and subscribe again.
+- An action already done elsewhere reads the list again; `manage(id)` answers for
+  that subscription only; a late answer to `usePurchases` is dropped.
+- The README's `fetch` example is kept in `useCallback`: written in place, it had
+  everything read again at each render.
 
 ## 0.1.6 (2026-12-15)
 

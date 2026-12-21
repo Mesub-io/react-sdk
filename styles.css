@@ -2228,7 +2228,7 @@
   line-height: 16px;
   font-weight: 500;
 }
-[data-mesub-status="active"] {
+:is([data-mesub-status="active"], [data-mesub-status="trialing"]) {
   background: var(--_success-soft);
   color: var(--_success-text);
 }

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { useMesubInternal, type SubscribeState } from './context';
 import { explorerUrl, moment } from './format';
+import { checkoutWords, TRIAL } from './trial';
 import type { MesubSubscription } from './types';
 
 export interface UseSubscribeOptions {
@@ -21,7 +22,8 @@ export interface UseSubscribeResult {
     // `open` while the dialog is up and nothing is being signed.
     state: SubscribeState;
     subscription: MesubSubscription | null;
-    // The transaction that paid the first period, base58, when the wallet is its first signer.
+    // The transaction that made it, base58: it paid the first period, or started a free
+    // trial. Set when the wallet is its first signer.
     signature: string | null;
     // Opens the checkout. Resolves when it closes: the subscription, or null if it did not go through.
     subscribe(): Promise<MesubSubscription | null>;
@@ -95,6 +97,7 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
         const { state, subscription, signature, subscribe } = useSubscribe(plan, { onSubscribed });
         const busy = state === 'signing' || state === 'confirming';
         const due = moment(subscription?.next_charge_at);
+        const trialing = subscription?.status === 'trialing';
 
         function click(event: MouseEvent<HTMLButtonElement>) {
             if (busy) return;
@@ -120,11 +123,11 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
                 </button>
                 {state === 'subscribed' && (due || signature) ? (
                     <span data-mesub-receipt="" data-mesub-theme={theme}>
-                        {due ? `Next charge ${due}` : null}
+                        {due ? `${trialing ? TRIAL.firstCharge : 'Next charge'} ${due}` : null}
                         {due && signature ? ' · ' : null}
                         {signature ? (
                             <a href={explorerUrl(signature, chain)} target="_blank" rel="noopener">
-                                Receipt
+                                {checkoutWords(trialing ? 1 : 0).transaction}
                             </a>
                         ) : null}
                     </span>

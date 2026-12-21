@@ -513,7 +513,7 @@ describe('cancel, resume, close: the wallet signs and sends, the server confirms
             expect(wallet.connect).toHaveBeenCalledWith({ silent: true });
 
             expect(bodies(fetch, `POST /subscriptions/sub_1/${action}`)).toEqual([
-                { features: ['signs-first'] },
+                { features: ['signs-first', 'trial'] },
             ]);
             expect(bodies(fetch, `POST /subscriptions/sub_1/${action}/confirm`)).toEqual([
                 { signature: base58(wallet.signature) },

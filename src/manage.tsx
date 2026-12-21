@@ -16,6 +16,7 @@ import {
     type Failure,
     type WalletView,
 } from './screens';
+import { inTrial, TRIAL } from './trial';
 import type { MesubAction, MesubDeposit, MesubPlan, MesubSubscription, Settled } from './types';
 import {
     connectAccounts,
@@ -154,6 +155,7 @@ function consequence(
     const end = subscription.access_until ?? subscription.current_period_end;
     const until = moment(end);
     if (action === 'cancel') {
+        if (subscription.status === 'trialing') return TRIAL.cancelling(until);
         return subscription.access && until
             ? `You keep access until ${until}. Nothing more is charged.`
             : 'It stops now. Nothing more is charged.';
@@ -166,6 +168,8 @@ function consequence(
                 ? `It runs again until ${planEnd(planEndsAt)}, when the plan ends. The plan charges nothing more; the network fee shows before you approve.`
                 : `It runs again until ${planEnd(planEndsAt)}, when the plan ends. Nothing more is charged.`;
         }
+        // Cancelled in its trial: nothing was charged before, and the first charge comes back.
+        if (inTrial(subscription)) return TRIAL.resuming(moment(subscription.trial_ends_at));
         return until
             ? `Charges start again on ${until}, as before.`
             : 'Charges start again, as before.';
@@ -187,7 +191,9 @@ function outcome(
     }
     if (action === 'resume') {
         const next = moment(subscription.next_charge_at);
-        if (next) return `Next charge ${next}.`;
+        if (next) {
+            return `${subscription.status === 'trialing' ? TRIAL.firstCharge : 'Next charge'} ${next}.`;
+        }
         return subscription.access && until ? `You keep access until ${until}.` : 'It runs again.';
     }
     return DEPOSIT.closed(deposit);

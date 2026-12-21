@@ -343,13 +343,16 @@ export function noChargeAt(dueMs: number, endsAt: string | null | undefined): bo
 /**
  * Whether subscribing now leaves one charge only: the period paid starts when
  * the transaction lands, the margin before now at the earliest, and no charge
- * runs at its end once the plan's is that close.
+ * runs at its end once the plan's is that close. A free trial comes first:
+ * that period starts when it ends.
  */
 export function chargedOnce(
     plan: { period_hours: number; ends_at: string | null },
     now = Date.now(),
+    trialDays = 0,
 ): boolean {
-    return noChargeAt(now - END_MARGIN_MS + plan.period_hours * 3_600_000, plan.ends_at);
+    const hours = trialDays * 24 + plan.period_hours;
+    return noChargeAt(now - END_MARGIN_MS + hours * 3_600_000, plan.ends_at);
 }
 
 /** Where "Cancel any time" leads, and whether it leaves the site. */

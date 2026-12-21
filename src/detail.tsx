@@ -10,7 +10,6 @@ import {
 } from './detail-logic';
 import { MesubDialog } from './dialog';
 import {
-    cadence,
     day,
     explorerUrl,
     formatAmount,
@@ -35,6 +34,7 @@ import {
     type MesubHeldSubscription,
 } from './subscriptions';
 import { DEPOSIT } from './deposit';
+import { cadenceOf, TRIAL } from './trial';
 import { offerPrice } from './buy-button';
 import { purchaseAccess, usePurchases } from './purchases';
 import type { MesubAction, MesubPlan, MesubSubscriptionDetail } from './types';
@@ -202,7 +202,7 @@ export function SubscriptionDialog({
                             <TokenLogo plan={plan} />
                             {rate.text}
                         </strong>{' '}
-                        {cadence(plan.period_hours)}
+                        {cadenceOf(row, plan.period_hours)}
                     </p>
                 ) : null}
 
@@ -260,7 +260,9 @@ export function SubscriptionDialog({
                                         >
                                             <span>{shortMoment(next.due_at)}</span>
                                             <span>
-                                                {UPCOMING[next.kind] ?? next.kind}
+                                                {row.status === 'trialing' && next.kind === 'charge'
+                                                    ? TRIAL.firstCharge
+                                                    : (UPCOMING[next.kind] ?? next.kind)}
                                                 {retryOf(next) ? (
                                                     <small title="Retry">{retryOf(next)}</small>
                                                 ) : null}

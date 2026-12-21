@@ -21,12 +21,15 @@ export const REQUEST_TIMEOUT_MS = 15_000;
 export const CHAIN_TIMEOUT_MS = 90_000;
 
 /**
- * What this widget can do that the server serves only when asked, sent in a
- * cancel, resume or close build's body (`features`): it can have the wallet
- * sign first and submit it, when Mesub pays the fee (Mesub-io/backend#742).
- * In the body, not a header: a header would need the site's CORS to allow it.
+ * What this widget can do that the server serves only when asked, sent in the
+ * body (`features`) of every request that has a transaction built: it can have
+ * the wallet sign first and submit it, when Mesub pays the fee
+ * (Mesub-io/backend#742), and it can show a free trial. Mesub builds no trial
+ * for a widget that does not say `trial`, so the routes of `@mesub/node` hand
+ * that one on. In the body, not a header: a header would need the site's CORS
+ * to allow it. Routes that predate a feature ignore the field.
  */
-export const CLIENT_FEATURES = ['signs-first'] as const;
+export const CLIENT_FEATURES = ['signs-first', 'trial'] as const;
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -236,14 +239,14 @@ export function createApi(options: ApiOptions): MesubApi {
             (await request(
                 'POST',
                 '/subscriptions',
-                { plan, wallet },
+                { plan, wallet, features: CLIENT_FEATURES },
                 REQUEST_TIMEOUT_MS,
             )) as unknown as PreparedSubscription,
         transaction: async (id) =>
             (await request(
                 'POST',
                 `${at(id)}/transaction`,
-                {},
+                { features: CLIENT_FEATURES },
                 REQUEST_TIMEOUT_MS,
             )) as unknown as PreparedSubscription,
         submit: async (id, signed) =>

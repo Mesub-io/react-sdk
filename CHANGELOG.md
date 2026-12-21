@@ -5,6 +5,28 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
+## 0.2.0 (unreleased)
+
+- Ready for free trials, which Mesub does not serve yet: nothing changes on
+  screen until it does. A minor because two types grow, `MesubSubscriptionStatus`
+  with `trialing` and `MesubStopReason` with `merchant`: a `switch` of yours
+  that names every value needs the new ones.
+- With `trial_days` on a checkout, the window says it is free for that long,
+  when the first charge comes and that cancelling before then charges nothing;
+  the button reads "Start free trial", and no step says that something is paid.
+  `onSubscribed` then gets a `trialing` subscription: it exists, nothing is paid.
+- The list and Manage show a trial with its end and a Cancel, and a cancelled
+  one for what it is. Periods of a subscription with a trial are counted in
+  days, as in the terms.
+- Asking for a transaction says what the widget can do in the request's body,
+  `features: ['signs-first', 'trial']`, on `POST /subscriptions` and
+  `/subscriptions/:id/transaction` too. No new header, so nothing to allow in
+  your CORS; the routes of `@mesub/node` 0.2.0 and before ignore it. A trial
+  needs the routes of `@mesub/node` 0.3.0, which hand it on.
+- `trial_client_outdated`, `trial_not_available` and `trial_length_unavailable`
+  are said in the subscriber's words, and logged in the console with Mesub's.
+- A subscription its merchant stopped says so, and until when access runs.
+
 ## 0.1.6 (2026-12-15)
 
 - `BuyButton` and `useBuy`: sell an offer once (lifetime or pass) through a

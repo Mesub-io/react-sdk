@@ -59,11 +59,11 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
             method: 'POST',
             credentials: 'include',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-            body: { plan: 'pro', wallet: 'Wa11et' },
+            body: { plan: 'pro', wallet: 'Wa11et', features: ['signs-first', 'trial'] },
         });
     });
 
-    it('asks for a fresh transaction with an empty JSON body', async () => {
+    it('asks for a fresh transaction with a JSON body that says what the widget can do', async () => {
         const answer = prepared();
         const { api, fetch } = client(() => json(201, answer));
 
@@ -73,7 +73,7 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
             method: 'POST',
             credentials: 'include',
             headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-            body: {},
+            body: { features: ['signs-first', 'trial'] },
         });
     });
 
@@ -107,7 +107,7 @@ describe('the requests, as the routes of @mesub/node expect them', () => {
                 credentials: 'include',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
                 // Mesub-io/backend#742: in the body, so the site's CORS needs no new header.
-                body: { features: ['signs-first'] },
+                body: { features: ['signs-first', 'trial'] },
             });
         },
     );

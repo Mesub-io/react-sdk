@@ -154,8 +154,9 @@ dialog, from the plan to the receipt:
    server (`mesub.access`, webhooks), never from this callback alone.
    A transaction that expired before it was sent (`transaction_expired`, as an
    error code or as the submit's `reason_code`) is replaced once, for the same
-   subscription, and signed again; a second expiry in a row stops with "Nothing
-   was charged." One the wallet held past its `transaction_expires_at` is
+   subscription, and signed again; a second expiry in a row stops there. "Nothing
+   was charged." is said of the error code only: with the `reason_code` it was sent,
+   and a node behind says as much of one that landed. One the wallet held past its `transaction_expires_at` is
    replaced the same way before it is submitted, the time left counted on your
    server's clock (its `Date` header) when the browser can read it.
 
@@ -411,6 +412,9 @@ for (const key of Object.keys(sessionStorage)) {
   words for you, the merchant (`lifetime_access_held`, `stopped_by_merchant`,
   the refusals of a trial), said to the customer instead. A 403
   `wallet_mismatch` asks for another wallet, a 429 says how long to wait.
+  "Nothing was charged." is added, except where they may have paid before:
+  `network_unavailable` (503, Try again), `transaction_refused` and
+  `already_subscribed`. The first two offer no other wallet: it would pay twice.
 - **The plan cannot be read**: "Plan not found" on a 404 only; a 429 or a 5xx
   offers Try again.
 - **The customer's clock is wrong**: times are counted on your server's, from

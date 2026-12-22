@@ -76,6 +76,10 @@ those of Mesub-io/react-sdk.
   shows a payment made as pending. It is called once per subscription.
 - "Nothing was charged." is no longer said beside a reason that says a payment
   landed or may, nor is another wallet offered there; "Plan not found" is said on a 404 only.
+- Nor is it said to a customer who may have paid already: refused as the checkout is
+  prepared (`network_unavailable`, `transaction_refused`, `already_subscribed`), or once
+  Mesub says that a transaction it sent expired. Mesub's words are shown alone, and
+  another wallet is offered over `already_subscribed` only.
 - A customer with lifetime access is told so in their words.
 - `SubscribeButton` and `BuyButton` follow a change of `plan` or `offer`;
   `BuyButton` can be pressed again after the way back from the checkout.

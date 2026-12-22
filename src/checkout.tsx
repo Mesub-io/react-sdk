@@ -291,10 +291,16 @@ function notFreed(action: WayOut['action'], error: unknown): Failure {
 
 /**
  * Refused because of a subscription that may be this customer's own, made and paid before
- * (Mesub-io/backend#938): not proven yet, standing on Solana, or running. Mesub's words are said
- * alone. Over the first two, another wallet would pay a second time.
+ * (Mesub-io/backend#938): not proven yet, standing on Solana, settled since this checkout was
+ * made, or running. Mesub's words are said alone. Over all but the last, another wallet would
+ * pay a second time.
  */
-const PAID_BEFORE = ['network_unavailable', 'transaction_refused', 'already_subscribed'];
+const PAID_BEFORE = [
+    'network_unavailable',
+    'transaction_refused',
+    'not_awaiting_signature',
+    'already_subscribed',
+];
 
 /** What such a refusal says of the money: nothing. Any other one took nothing. */
 const moneyOf = (code: string | null) =>

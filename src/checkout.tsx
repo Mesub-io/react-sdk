@@ -432,10 +432,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         before.lost = true;
         before.theirs = false;
         setView({ name: 'reopening' });
-        const whose = await api.subscription(before.id).then(
-            () => 'theirs',
-            (error: unknown) => (anothers(error) ? 'another' : 'unknown'),
-        );
+        const whose = await whoseIs(before);
         // Another window speaks for it since, or this one began something else.
         if (before.owner !== self.current || (alive.current && !current())) return;
         if (whose === 'another') {
@@ -448,6 +445,28 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         // again on a click only.
         if (before.answer) void submit();
         else if (current()) pending(before, 'Still confirming', checkoutWords(before.trial).before);
+    }
+
+    /** Whose a send is, by what the one signed in now can read. */
+    const whoseIs = (held: Sent) =>
+        api.subscription(held.id).then(
+            () => 'theirs' as const,
+            (error: unknown) => (anothers(error) ? 'another' : 'unknown'),
+        );
+
+    /**
+     * Whether an answer waited for since an earlier window may be shown and told. The one who made
+     * the payment may have signed out while it was on its way: without proof, it is checked again.
+     */
+    async function provenTheirs(handed: Sent, current: () => boolean) {
+        const whose = await whoseIs(handed);
+        if (handed.owner !== self.current) return false;
+        handed.theirs = whose === 'theirs';
+        if (whose === 'another' && current()) toPlan();
+        if (whose === 'unknown' && current()) {
+            pending(handed, 'Still confirming', checkoutWords(handed.trial).before);
+        }
+        return handed.theirs;
     }
 
     /** It may still land, or did: checked again, never replaced nor paid from another wallet. */
@@ -748,6 +767,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         // Kept before it leaves: whatever happens to this window, it may be paid.
         keepSend(place, handed);
         setView({ name: 'submitting', signature: linkOf(handed) });
+        const joined = handed.answer !== null;
+        const unproven = () => joined && !handed.theirs;
         let settled;
         try {
             handed.answer ??= api.submit(handed.id, handed.signed).finally(() => {
@@ -757,10 +778,16 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         } catch (error) {
             // Maybe the word on a second send of the merchant's server, the first left unanswered.
             if (replayed(handed)) handed.lost = true;
-            if (handed.owner === self.current) await unanswered(handed, error, current, again);
+            if (handed.owner !== self.current) return;
+            if (unproven() && !(await provenTheirs(handed, current))) return;
+            await unanswered(handed, error, current, again);
             return;
         }
-        if (handed.owner === self.current) await answered(handed, settled, current);
+        if (handed.owner !== self.current) return;
+        if (unproven() && !(await provenTheirs(handed, current))) return;
+        // Asked for by who is signed in now: the merchant’s server answers a 404 to anybody else.
+        handed.theirs = true;
+        await answered(handed, settled, current);
     }
 
     /** Mesub said what became of it. */

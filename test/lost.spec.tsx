@@ -301,7 +301,9 @@ describe('every way out of the window, and back', () => {
 
     it('waits for the same answer when closed while it was on its way', async () => {
         let answer!: (response: Response) => void;
-        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)));
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {
+            [READ]: () => json(200, { subscription: subscription({ status: 'pending' }) }),
+        });
         await pay();
         await heading('Confirming on Solana');
         await close();
@@ -339,7 +341,12 @@ describe('every way out of the window, and back', () => {
 
     it('tells once under StrictMode too', async () => {
         let answer!: (response: Response) => void;
-        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {}, true);
+        const read = () => json(200, { subscription: subscription({ status: 'pending' }) });
+        const site = mount(
+            () => new Promise<Response>((resolve) => (answer = resolve)),
+            { [READ]: read },
+            true,
+        );
         await pay();
         await heading('Confirming on Solana');
         await close();
@@ -572,6 +579,64 @@ describe('another customer on the same tab', () => {
         expect(said()).not.toContain('Nothing was charged');
         expect(screen.queryByRole('link', { name: 'View transaction' })).toBeNull();
         expect(screen.queryByRole('button', { name: /Try again|another wallet|Back/ })).toBeNull();
+    });
+
+    describe('when its answer comes in after they signed in', () => {
+        const nobodyKnows: Handler = () => html(502);
+        const theirs = () => json(200, { subscription: subscription() });
+
+        /** Paid, closed before the answer, then opened while nobody can say whose it is. */
+        async function reopened() {
+            let read = nobodyKnows;
+            let answer!: (response: Response) => void;
+            const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {
+                [READ]: () => read(null),
+            });
+            await pay();
+            await waitFor(() => expect(site.submits()).toHaveLength(1));
+            await close();
+            await open();
+            await heading('Confirming on Solana');
+            return {
+                site,
+                arrives: (response: Response, next: Handler) => {
+                    read = next;
+                    answer(response);
+                },
+            };
+        }
+
+        it.each([
+            ['paid', paid],
+            ['refused', () => refusal(409, 'transaction_refused', 'Refused.')],
+        ])('shows and tells nothing of it without proof: %s', async (_, response) => {
+            const { site, arrives } = await reopened();
+            arrives(response(), nobodyKnows);
+
+            await heading('Still confirming');
+            inDoubt();
+            expect(screen.queryByRole('link', { name: 'View transaction' })).toBeNull();
+            expect(site.onSubscribed).not.toHaveBeenCalled();
+            expect(site.submits()).toHaveLength(1);
+        });
+
+        it('leaves them to subscribe once it is known not to be theirs', async () => {
+            const { site, arrives } = await reopened();
+            arrives(paid(), notTheirs);
+
+            expect(
+                await screen.findByRole('button', { name: 'Continue with a wallet' }),
+            ).toBeTruthy();
+            expect(site.onSubscribed).not.toHaveBeenCalled();
+        });
+
+        it('is shown and told once to the one who made it', async () => {
+            const { site, arrives } = await reopened();
+            arrives(paid(), theirs);
+
+            await heading('You are subscribed');
+            expect(site.onSubscribed).toHaveBeenCalledTimes(1);
+        });
     });
 
     it('shows no transaction while nobody can say whose it is', async () => {

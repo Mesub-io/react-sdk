@@ -48,7 +48,8 @@ those of Mesub-io/react-sdk.
   a reload when the browser refuses `sessionStorage`, is not covered. A cancel,
   resume or close with no answer is checked too, as long as its window is open.
 - Another customer who signs in on that tab sees nothing of that payment and can
-  subscribe. The README says what the tab keeps, and how to clear it at sign-out.
+  subscribe. An answer that comes in after they signed in is shown, and
+  `onSubscribed` called, only once your server says the subscription is theirs. The README says what the tab keeps, and how to clear it at sign-out.
 - Such a payment can still be checked once its plan is taken down.
 - A subscription that has ended by the time it is found, or gives no access, is
   said so: no "You are subscribed", and `onSubscribed` is not called.

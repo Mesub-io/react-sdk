@@ -796,9 +796,35 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         );
     }
 
+    /** Made, and read when it gives no access: over since, or its next payment late. */
+    function noAccess(handed: Sent, { status }: MesubSubscription) {
+        const running = ['active', 'trialing', 'unpaid'].includes(status);
+        fail(
+            {
+                step: 'confirming',
+                title: running
+                    ? 'This subscription gives no access'
+                    : 'This subscription has ended',
+                message: running
+                    ? 'This subscription was made, but it gives no access right now.'
+                    : 'This subscription was made, and has ended since.',
+                moved: null,
+                action: 'close',
+                icon: 'merchant',
+            },
+            handed.signer,
+        );
+    }
+
     /** The subscription exists: shown first, then told, even once closed. */
     function made(handed: Sent, subscription: MesubSubscription, current: () => boolean) {
         dropSend(place, handed);
+        // Known long after, maybe: one that gives no access is not told as a new subscription.
+        if (subscription.access === false) {
+            if (current()) noAccess(handed, subscription);
+            latest.current.onChanged?.();
+            return;
+        }
         if (current()) {
             setView({
                 name: 'subscribed',

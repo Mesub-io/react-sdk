@@ -175,12 +175,14 @@ const MADE: MesubSubscriptionStatus[] = [
     'cancelled',
     'stopped',
     'ended',
+    // Paid, then replaced as the wallet came back.
+    'superseded',
 ];
 
 /** What the status of the subscription read back says of its submit. */
 export function sendSaid(status: MesubSubscriptionStatus): 'made' | 'never' | 'failed' | 'unknown' {
     if (MADE.includes(status)) return 'made';
-    if (status === 'expired' || status === 'superseded') return 'never';
+    if (status === 'expired') return 'never';
     return status === 'failed' ? 'failed' : 'unknown';
 }
 

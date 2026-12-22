@@ -512,6 +512,30 @@ describe('a subscription that moved on since its submit', () => {
         await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
     });
 
+    it.each(['superseded', 'ended', 'stopped', 'cancelled'] as const)(
+        'is not told as new when it is %s by then',
+        async (status) => {
+            const over = subscription({ status, access: false, next_charge_at: null });
+            const site = mount(moved, { [READ]: () => json(200, { subscription: over }) });
+            await pay();
+            await heading('This subscription has ended');
+            expect(said()).toContain('This subscription was made, and has ended since.');
+            expect(said()).not.toContain('Nothing was charged');
+            expect(site.onSubscribed).not.toHaveBeenCalled();
+            fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]!);
+            expect(await screen.findByRole('button', { name: 'Subscribe' })).toBeTruthy();
+        },
+    );
+
+    it('says that it gives no access when its next payment is late by then', async () => {
+        const late = subscription({ status: 'unpaid', access: false, payment_status: 'late' });
+        const site = mount(moved, { [READ]: () => json(200, { subscription: late }) });
+        await pay();
+        await heading('This subscription gives no access');
+        expect(said()).toContain('This subscription was made, but it gives no access right now.');
+        expect(site.onSubscribed).not.toHaveBeenCalled();
+    });
+
     it('never landed, when it expired', async () => {
         mount(moved, { [READ]: row('expired') });
         await pay();

@@ -384,6 +384,8 @@ export interface Failure {
     title: string;
     message: ReactNode;
     moved: 'safe' | 'pending' | null;
+    // Leads to another wallet all the same, with nothing said of the money.
+    back?: boolean;
     // The one primary action.
     action: 'retry' | 'check' | 'close' | 'wallet';
     // The wallet's icon where the wallet failed, the merchant's elsewhere.
@@ -419,11 +421,12 @@ export function failureScreen({
     chain: SolanaChain;
     busy: boolean;
     onAct(action: Failure['action']): void;
-    // Leaves the failure for the screen before it, and another wallet. Only when nothing can have landed.
+    // Leaves the failure for the screen before it, and another wallet. Only when nothing can have
+    // landed, or when the failure says so.
     onBack?: (() => void) | undefined;
     backLabel: string;
 }): DialogScreen {
-    const back = failure.moved === 'safe' ? onBack : undefined;
+    const back = failure.moved === 'safe' || failure.back ? onBack : undefined;
     return {
         step: failure.step,
         view: `${failure.step}-failed-${failure.title}`,

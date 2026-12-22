@@ -646,6 +646,46 @@ describe('another customer on the same tab', () => {
             },
         );
 
+        it('is told nothing of it when they sign in while it is asked whose it is', async () => {
+            let answer!: (response: Response) => void;
+            const reads: ((response: Response) => void)[] = [];
+            const routes = server(
+                checkout({
+                    'GET /plans/pro': () => json(200, plan),
+                    'POST /subscriptions': () => json(201, prepared()),
+                    [SUBMIT]: () => new Promise<Response>((resolve) => (answer = resolve)),
+                    [READ]: () => new Promise<Response>((resolve) => reads.push(resolve)),
+                }),
+            );
+            const session = () => (url: string, init: RequestInit) => routes(url, init);
+            const first = session();
+            const onSubscribed = vi.fn();
+            let signIn!: () => void;
+            function Site() {
+                const [fetch, setFetch] = useState(() => first);
+                signIn = () => act(() => setFetch(() => session()));
+                return (
+                    <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                        <SubscribeButton plan="pro" onSubscribed={onSubscribed} />
+                    </MesubProvider>
+                );
+            }
+            registerWallet();
+            render(<Site />);
+            await pay();
+            await heading('Confirming on Solana');
+            await close();
+            await act(async () => answer(paid()));
+            await waitFor(() => expect(reads).toHaveLength(1));
+            signIn();
+            await act(async () => reads[0]!(json(200, { subscription: subscription() })));
+            await waitFor(() => expect(reads).toHaveLength(2));
+            await act(async () => reads[1]!(notTheirs(null) as Response));
+
+            expect(onSubscribed).not.toHaveBeenCalled();
+            expect(screen.queryByRole('button', { name: 'Subscribed' })).toBeNull();
+        });
+
         it.each([true, false])(
             'is told under a fetch written in place, on a page that keeps drawing (closed: %s)',
             async (closed) => {

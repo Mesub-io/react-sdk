@@ -477,9 +477,12 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         const asked = live.current;
         // The page that held it is gone, for another customer's maybe.
         if (!asked) return false;
-        const read = await whoseIs(handed, asked);
+        let read = await whoseIs(handed, asked);
+        // Somebody signed in while it was asked: asked of them. Once, as a `fetch` written in place
+        // changes at each render, and a page that keeps drawing would never get its answer.
+        const since = live.current;
+        if (since && since !== asked) read = await whoseIs(handed, since);
         if (handed.owner !== self.current) return false;
-        // A `fetch` written in place is a new one at each render: only a provider gone since drops it.
         const whose = live.current ? read : 'unknown';
         handed.theirs = whose === 'theirs';
         if (whose === 'another' && current()) toPlan();

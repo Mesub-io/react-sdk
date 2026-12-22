@@ -107,6 +107,125 @@ describe('a plan that cannot be read', () => {
     });
 });
 
+/** What Mesub answers a customer whose earlier payment was never confirmed to them (Mesub-io/backend#938). */
+describe('a customer who may have paid already', () => {
+    const UNPROVEN =
+        'Solana has not confirmed your payment yet. Do not pay again. Try again in a few seconds.';
+    const ELSEWHERE =
+        'This wallet already has a subscription to this plan on Solana that was not made through Mesub.';
+    const HELD = 'You are already subscribed to this plan.';
+    const FRESH = 'POST /subscriptions/sub_1/transaction';
+    const buttons = () =>
+        screen
+            .getAllByRole('button')
+            .map((button) => button.textContent || button.getAttribute('aria-label'));
+
+    /** Refused as the checkout is made, or as its transaction is built once the terms are signed. */
+    async function refusedAt(route: string, answer: Handler) {
+        const site = mount({ [route]: answer });
+        await toReview();
+        if (route === FRESH) await press('Sign and pay 2 USDC');
+        return site;
+    }
+
+    describe.each(['POST /subscriptions', FRESH])('refused by %s', (route) => {
+        it('is told to wait, with no other wallet, while the payment is not proven', async () => {
+            const { fetch } = await refusedAt(route, () =>
+                refusal(503, 'network_unavailable', UNPROVEN, { 'Retry-After': '10' }),
+            );
+            await heading('Could not subscribe');
+
+            expect(screen.getByRole('alert').textContent).toBe(UNPROVEN);
+            expect(said()).not.toContain('Nothing was charged');
+            expect(buttons()).toEqual(expect.arrayContaining(['Close', 'Try again']));
+            expect(buttons()).not.toContain('Use another wallet');
+            expect(buttons()).not.toContain('Back');
+
+            const asked = made(fetch).filter((call) => call === 'POST /subscriptions').length;
+            await press('Try again');
+            await waitFor(() =>
+                expect(made(fetch).filter((call) => call === 'POST /subscriptions')).toHaveLength(
+                    asked + 1,
+                ),
+            );
+        });
+
+        it('is offered neither another try nor another wallet over one made elsewhere', async () => {
+            await refusedAt(route, () => refusal(409, 'transaction_refused', ELSEWHERE));
+            await heading('Cannot subscribe');
+
+            expect(screen.getByRole('alert').textContent).toBe(ELSEWHERE);
+            expect(said()).not.toContain('Nothing was charged');
+            expect(new Set(buttons().filter((name) => name !== 'Subscribe'))).toEqual(
+                new Set(['Close']),
+            );
+        });
+
+        it('is told they are subscribed, with nothing said of the money', async () => {
+            await refusedAt(route, () => refusal(409, 'already_subscribed', HELD));
+            await heading('Cannot subscribe');
+
+            expect(screen.getByRole('alert').textContent).toBe(HELD);
+            expect(said()).not.toContain('Nothing was charged');
+            expect(buttons()).not.toContain('Try again');
+            // For somebody else's subscription, on a wallet that holds it.
+            expect(buttons()).toContain('Back');
+        });
+    });
+
+    it('is told so at submit too, when they subscribed from another tab meanwhile', async () => {
+        await refusedAt(SUBMIT, () => refusal(409, 'already_subscribed', HELD));
+        await press('Sign and pay 2 USDC');
+        await heading('Could not subscribe');
+
+        expect(screen.getByRole('alert').textContent).toBe(HELD);
+        expect(said()).not.toContain('Nothing was charged');
+        expect(buttons()).toContain('Use another wallet');
+    });
+});
+
+/** What an earlier payment has nothing to do with reads as it always did. */
+describe('a refusal that says nothing of an earlier payment', () => {
+    it.each([
+        [409, 'insufficient_balance', 'Cannot subscribe', 'Back'],
+        [409, 'plan_closed', 'Cannot subscribe', 'Back'],
+        [500, 'internal_error', 'Could not subscribe', 'Use another wallet'],
+        [502, 'unavailable', 'Could not subscribe', 'Use another wallet'],
+    ])('still says that nothing was charged: %s %s', async (status, code, title, way) => {
+        mount({ 'POST /subscriptions': () => refusal(status, code, 'Its own words.') });
+        await toReview();
+        await heading(title);
+
+        expect(said()).toContain('Its own words.');
+        expect(said()).toContain('Nothing was charged.');
+        expect(screen.getAllByRole('button', { name: way }).length).toBeGreaterThan(0);
+    });
+
+    it('says so too when the transaction was refused before it was sent', async () => {
+        mount({ [SUBMIT]: () => refusal(409, 'transaction_refused', 'This wallet holds less.') });
+        await toReview();
+        await press('Sign and pay 2 USDC');
+        await heading('Could not subscribe');
+
+        expect(said()).toContain('Nothing was charged.');
+        expect(screen.getByRole('button', { name: 'Use another wallet' })).toBeTruthy();
+    });
+
+    it('and when it expired before Mesub sent it, by its error code', async () => {
+        const { wallet } = mount({
+            [SUBMIT]: () => refusal(409, 'transaction_expired', 'Expired.'),
+        });
+        await toReview();
+        wallet.signTransaction
+            .mockImplementationOnce(wallet.signTransaction.getMockImplementation()!)
+            .mockImplementationOnce(() => new Promise(() => undefined));
+        await press('Sign and pay 2 USDC');
+        await screen.findByText(
+            'The transaction expired before it was sent. Nothing was charged: approve this one.',
+        );
+    });
+});
+
 describe('a checkout refused before anything is signed', () => {
     it.each([
         ['comeback_in_flight', 'Try again'],

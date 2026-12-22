@@ -411,6 +411,9 @@ for (const key of Object.keys(sessionStorage)) {
   words for you, the merchant (`lifetime_access_held`, `stopped_by_merchant`,
   the refusals of a trial), said to the customer instead. A 403
   `wallet_mismatch` asks for another wallet, a 429 says how long to wait.
+  "Nothing was charged." is added, except where they may have paid before:
+  `network_unavailable` (503, Try again), `transaction_refused` and
+  `already_subscribed`. The first two offer no other wallet: it would pay twice.
 - **The plan cannot be read**: "Plan not found" on a 404 only; a 429 or a 5xx
   offers Try again.
 - **The customer's clock is wrong**: times are counted on your server's, from

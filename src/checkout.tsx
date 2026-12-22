@@ -285,13 +285,26 @@ function notFreed(action: WayOut['action'], error: unknown): Failure {
     };
 }
 
+/**
+ * Refused because of a subscription that may be this customer's own, made and paid before
+ * (Mesub-io/backend#938): not proven yet, standing on Solana, or running. Mesub's words are said
+ * alone. Over the first two, another wallet would pay a second time.
+ */
+const PAID_BEFORE = ['network_unavailable', 'transaction_refused', 'already_subscribed'];
+
+/** What such a refusal says of the money: nothing. Any other one took nothing. */
+const moneyOf = (code: string | null) =>
+    code !== null && PAID_BEFORE.includes(code)
+        ? { moved: null, back: code === 'already_subscribed' }
+        : { moved: 'safe' as const };
+
 /** `POST /subscriptions` refused, or never answered: nothing was signed yet. */
 function notPrepared(error: unknown, merchant: string): Failure {
-    const base = { step: 'review', moved: 'safe', icon: 'merchant' } as const;
+    const code = error instanceof MesubClientError ? error.code : null;
+    const base = { step: 'review', ...moneyOf(code), icon: 'merchant' } as const;
     if (unreachable(error)) {
         return { ...base, title: 'No answer', message: messageOf(error), action: 'retry' };
     }
-    const code = error instanceof MesubClientError ? error.code : null;
     const refusal = checkoutRefusal(code, merchant);
     if (refusal) {
         const { title, message, broken } = refusal;
@@ -1060,7 +1073,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 step: 'confirming',
                 title: 'Could not subscribe',
                 message: checkoutRefusal(code, merchantName())?.message ?? messageOf(error),
-                moved: 'safe',
+                // Subscribed from another tab or device since the review.
+                ...(code === 'already_subscribed' ? moneyOf(code) : { moved: 'safe' }),
                 action: 'retry',
                 icon: 'merchant',
             },

@@ -50,8 +50,10 @@ those of Mesub-io/react-sdk.
 - Another customer who signs in on that tab sees nothing of that payment and can
   subscribe. An answer that comes in once the window is closed, or the session
   changed, is shown, and `onSubscribed` called, only when your server says the
-  subscription is of whoever is signed in then; otherwise Subscribe opens on it. The
-  README says what the tab keeps, and how to clear it at sign-out.
+  subscription is of whoever is signed in then; otherwise Subscribe opens on it. A
+  window left open while somebody else signs in with a cookie still shows it: key the
+  provider by the customer. The README says what the tab keeps, and how to clear it at
+  sign-out.
 - A submit Mesub has not settled yet (`trial_unverified`: the free trial is on
   Solana, its date not read yet), or a code it added since on a subscription still
   `pending`, is checked again. It used to say that it failed, and offer another try.

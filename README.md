@@ -151,7 +151,7 @@ dialog, from the plan to the receipt:
    window closed before that, your server is asked first whose the subscription is
    (`GET /subscriptions/:id`): without that word, or with the page left,
    `onSubscribed` waits until Subscribe is opened again. Give access from your
-   server (`checkAccess`, webhooks), never from this callback alone.
+   server (`mesub.access`, webhooks), never from this callback alone.
    A transaction that expired before it was sent (`transaction_expired`, as an
    error code or as the submit's `reason_code`) is replaced once, for the same
    subscription, and signed again; a second expiry in a row stops with "Nothing
@@ -314,7 +314,8 @@ A click asks your server for a checkout link for the signed-in customer
 (`POST /offers/:id/checkout`) and opens Mesub's checkout page in a new tab,
 your page staying open behind it. When the browser blocks the tab (a popup
 blocker, an in-app wallet browser), this tab goes to the checkout instead.
-`target="same-tab"` always leaves your page. Pass `onCheckout={(url) => ...}`
+`target="same-tab"` always leaves your page. Keep `MesubProvider` mounted until the
+link comes: inside a menu that closes on the click, nothing opens. Pass `onCheckout={(url) => ...}`
 to open it your way: no tab is opened then. An offer that cannot be
 bought now, stopped or past the paid purchases your tier allows, shows "Not
 available", disabled. A refused click says why under the button, in words for

@@ -563,3 +563,26 @@ describe('a resume around the end of a free trial', () => {
         expect(buttons()).toContain('Sign and pay 10 USDC');
     });
 });
+
+describe('what else Mesub answers once trials can be turned off', () => {
+    const OFF =
+        'This plan takes no new subscribers right now, because its free trial is not available. You were not charged. Contact the merchant to know when it opens again.';
+
+    it.each(['POST /subscriptions', FRESH])(
+        'plan_sunset on %s: its words, and nothing to try again',
+        async (route) => {
+            mount({
+                answer: paidNow(),
+                settled: back(minute(30)),
+                overrides: { [route]: () => refusal(409, 'plan_sunset', OFF) },
+            });
+            await press('Subscribe');
+            await press('Continue with a wallet');
+            await press(/Fake Wallet/);
+            if (route === FRESH) await press('Sign and pay 10 USDC');
+            await heading('Cannot subscribe');
+            expect(screen.getByRole('alert').textContent).toBe(OFF);
+            expect(screen.queryByRole('button', { name: /Try again|Sign/ })).toBeNull();
+        },
+    );
+});

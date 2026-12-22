@@ -149,8 +149,9 @@ dialog, from the plan to the receipt:
 5. **Confirming**: both go to `POST /subscriptions/:id/submit`. Mesub co-signs
    and sends the transaction, and `onSubscribed` fires once it landed. With the
    window closed before that, your server is asked first whose the subscription is
-   (`GET /subscriptions/:id`): without that word, `onSubscribed` waits until
-   Subscribe is opened again.
+   (`GET /subscriptions/:id`): without that word, or with the page left,
+   `onSubscribed` waits until Subscribe is opened again. Give access from your
+   server (`checkAccess`, webhooks), never from this callback alone.
    A transaction that expired before it was sent (`transaction_expired`, as an
    error code or as the submit's `reason_code`) is replaced once, for the same
    subscription, and signed again; a second expiry in a row stops with "Nothing

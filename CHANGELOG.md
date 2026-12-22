@@ -55,7 +55,8 @@ those of Mesub-io/react-sdk.
 - A submit Mesub has not settled yet (`trial_unverified`: the free trial is on
   Solana, its date not read yet), or a code it added since on a subscription still
   `pending`, is checked again. It used to say that it failed, and offer another try.
-- `BuyButton`: a link or a refusal answered after another customer signed in is dropped.
+- `BuyButton`: when `fetch` changed before the link came, it is asked for once more, so
+  that no customer gets another's. Nothing opens once the provider is unmounted.
 - Such a payment can still be checked once its plan is taken down.
 - A subscription that has ended by the time it is found, or gives no access, is
   said so: no "You are subscribed", and `onSubscribed` is not called.

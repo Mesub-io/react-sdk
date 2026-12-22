@@ -479,7 +479,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         if (!asked) return false;
         const read = await whoseIs(handed, asked);
         if (handed.owner !== self.current) return false;
-        const whose = live.current === asked ? read : 'unknown';
+        // A `fetch` written in place is a new one at each render: only a provider gone since drops it.
+        const whose = live.current ? read : 'unknown';
         handed.theirs = whose === 'theirs';
         if (whose === 'another' && current()) toPlan();
         if (whose === 'unknown' && current()) {

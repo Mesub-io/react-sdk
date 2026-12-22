@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { StrictMode, useState } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { ManageSubscriptions, MesubProvider, SubscribeButton } from '../src';
 import { forgetSends } from '../src/sends';
 import {
@@ -643,6 +643,43 @@ describe('another customer on the same tab', () => {
                 expect(
                     await screen.findByRole('button', { name: 'Continue with a wallet' }),
                 ).toBeTruthy();
+            },
+        );
+
+        it.each([true, false])(
+            'is told under a fetch written in place, on a page that keeps drawing (closed: %s)',
+            async (closed) => {
+                const routes = server(
+                    checkout({
+                        'GET /plans/pro': () => json(200, plan),
+                        'POST /subscriptions': () => json(201, prepared()),
+                        [SUBMIT]: () => later(60, paid()),
+                        [READ]: () => later(60, json(200, { subscription: subscription() })),
+                    }),
+                );
+                const later = (ms: number, response: Response) =>
+                    new Promise<Response>((resolve) => setTimeout(() => resolve(response), ms));
+                const onSubscribed = vi.fn();
+                function Page() {
+                    const [, setDrawn] = useState(0);
+                    useEffect(() => {
+                        const timer = setInterval(() => setDrawn((now) => now + 1), 20);
+                        return () => clearInterval(timer);
+                    }, []);
+                    return (
+                        <MesubProvider endpoint={ENDPOINT} fetch={(url, init) => routes(url, init)}>
+                            <SubscribeButton plan="pro" onSubscribed={onSubscribed} />
+                        </MesubProvider>
+                    );
+                }
+                registerWallet();
+                render(<Page />);
+                await pay();
+                await heading('Confirming on Solana');
+                if (closed) await close();
+
+                await waitFor(() => expect(onSubscribed).toHaveBeenCalledTimes(1));
+                if (!closed) await heading('You are subscribed');
             },
         );
 

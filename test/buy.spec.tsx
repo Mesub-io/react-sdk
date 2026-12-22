@@ -390,36 +390,82 @@ describe('another customer signed in since the click', () => {
         return { tab, signIn, answers: (response: Response) => act(async () => answer(response)) };
     }
 
-    it.each(['key', 'fetch'] as const)('opens nobody the link of the first (%s)', async (mode) => {
-        const { tab, signIn, answers } = await clicked(mode);
+    const link = (whose: string) => json(201, { url: `https://mesub.io/c/${whose}` });
+
+    it('opens nobody the link of the first, once the provider is keyed', async () => {
+        const { tab, signIn, answers } = await clicked('key');
         signIn();
-        await answers(json(201, { url: 'https://mesub.io/c/first' }));
+        await answers(link('first'));
 
         expect(tab.location.href).toBe('about:blank');
         expect(tab.close).toHaveBeenCalled();
         expect(await screen.findByRole('button', { name: 'Buy for 199 USDC' })).toBeTruthy();
     });
 
-    it.each(['key', 'fetch'] as const)('hands no link of the first over (%s)', async (mode) => {
+    it('hands no link of the first over, once the provider is keyed', async () => {
         const onCheckout = vi.fn();
-        const { signIn, answers } = await clicked(mode, onCheckout);
+        const { signIn, answers } = await clicked('key', onCheckout);
         signIn();
-        await answers(json(201, { url: 'https://mesub.io/c/first' }));
+        await answers(link('first'));
 
         expect(onCheckout).not.toHaveBeenCalled();
     });
 
-    it.each([true, false])('says no refusal of the first (answered after: %s)', async (after) => {
-        const { signIn, answers } = await clicked('fetch');
-        const refused = () => answers(refusal(409, 'lifetime_already_held', 'Held.'));
-        if (after) signIn();
-        await refused();
-        if (!after) {
-            await screen.findByRole('alert');
-            signIn();
-        }
+    it.each([
+        ['link', () => link('first')],
+        ['refusal', () => refusal(409, 'lifetime_already_held', 'Held.')],
+    ])('asks again with a new fetch, the first one got a %s', async (_, first) => {
+        const { tab, signIn, answers } = await clicked('fetch');
+        signIn();
+        await answers(first());
+        expect(tab.location.href).toBe('about:blank');
+        await answers(link('second'));
 
+        expect(tab.location.href).toBe('https://mesub.io/c/second');
         expect(screen.queryByRole('alert')).toBeNull();
+    });
+});
+
+describe('a fetch written in place, on a page that draws again', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** Every click draws the page again, as a merchant's own `onClick` that sets a state does. */
+    function draws(checkout: Handler) {
+        const tab = { closed: false, close: vi.fn(), location: { href: 'about:blank' } };
+        vi.stubGlobal('open', () => tab);
+        const routes = server({
+            'GET /offers/offer_1': () => json(200, lifetime),
+            'POST /offers/offer_1/checkout': checkout,
+        });
+        let draw!: () => void;
+        function Page() {
+            const [, setDrawn] = useState(0);
+            draw = () => setDrawn((now) => now + 1);
+            return (
+                <MesubProvider endpoint={ENDPOINT} fetch={(url, init) => routes(url, init)}>
+                    <BuyButton offer="offer_1" onClick={draw} />
+                </MesubProvider>
+            );
+        }
+        render(<Page />);
+        return { tab, draw: () => act(() => draw()) };
+    }
+
+    it('still opens the checkout', async () => {
+        const { tab } = draws(() => json(201, { url: URL_OUT }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+
+        await waitFor(() => expect(tab.location.href).toBe(URL_OUT));
+        expect(tab.close).not.toHaveBeenCalled();
+    });
+
+    it('keeps a refusal on screen', async () => {
+        const { draw } = draws(() => refusal(409, 'lifetime_already_held', 'Held.'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+        await screen.findByRole('alert');
+        draw();
+
+        expect(screen.getByRole('alert').textContent).toContain('You already have lifetime access');
     });
 });
 

@@ -365,7 +365,7 @@ export function fact(row: MesubHeldSubscription): { term: string; date: string }
         return date ? { term, date } : null;
     };
     if (row.status === 'cancelled' || (row.status === 'ended' && accessOutlasts(row))) {
-        return pick('Access until', row.access_until ?? row.current_period_end);
+        return row.access ? pick('Access until', row.access_until ?? row.current_period_end) : null;
     }
     // On Free no try of Mesub's comes: what is left is the date to pay by.
     if (row.status === 'unpaid') {

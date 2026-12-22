@@ -58,6 +58,28 @@ describe('cancelling between two periods', () => {
         expect(said()).not.toContain('You keep access');
     });
 
+    it('speaks of no access it could stop giving, on one that gives none', async () => {
+        list([subscription({ current_period_end: iso(-0.1), access: false })]);
+        fireEvent.click(within(await card()).getByRole('button', { name: 'Cancel' }));
+
+        expect(said()).toContain('It stops now. Nothing more is charged.');
+        expect(said()).not.toContain('giving access');
+    });
+
+    it('dates no access on the card of a cancelled one that gives none', async () => {
+        const end = iso(5);
+        list([
+            subscription({
+                status: 'cancelled',
+                access: false,
+                access_until: end,
+                current_period_end: end,
+                next_charge_at: null,
+            }),
+        ]);
+        expect(within(await card()).queryByText('Access until')).toBeNull();
+    });
+
     it('keeps its date while the period paid runs', async () => {
         const end = iso(5);
         list([subscription({ current_period_end: end, access_until: end })]);

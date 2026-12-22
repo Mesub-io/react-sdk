@@ -201,7 +201,9 @@ function consequence(
         // Its paid period is over and the next payment is not read yet: a cancel now drops the
         // days `access_until` lends meanwhile. Or it was paid since, on a page left open.
         const paidUntil = Date.parse(subscription.current_period_end ?? '');
-        if (subscription.status === 'active' && paidUntil <= Date.now()) return PERIOD_OVER;
+        if (subscription.status === 'active' && subscription.access && paidUntil <= Date.now()) {
+            return PERIOD_OVER;
+        }
         return subscription.access && until
             ? `You keep access until ${until}. Nothing more is charged.`
             : 'It stops now. Nothing more is charged.';

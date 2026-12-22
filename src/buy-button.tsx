@@ -6,8 +6,9 @@ import {
     useState,
     type ButtonHTMLAttributes,
     type MouseEvent,
+    type RefObject,
 } from 'react';
-import { signedOut } from './api';
+import { signedOut, type MesubApi } from './api';
 import { useMesubInternal } from './context';
 import { MesubClientError } from './errors';
 import { grouped, priceOf } from './format';
@@ -97,64 +98,112 @@ function blankTab(): Window | null {
     }
 }
 
+/** Where the last buy stands, and of which offer. */
+interface Held {
+    offerId: string;
+    state: BuyState;
+    error: string | null;
+}
+
+/**
+ * The checkout's link, of whoever is on screen as it comes in. The api changed meanwhile: another
+ * customer signed in, or the page drew again with a `fetch` written in place. Asked once more, so
+ * that nobody gets another's link or refusal. Null once the provider is gone.
+ */
+async function linkFor(offerId: string, api: MesubApi, live: RefObject<MesubApi | null>) {
+    const first = await api.checkout(offerId).then(
+        ({ url }) =>
+            () =>
+                url,
+        (failure: unknown) => () => {
+            throw failure;
+        },
+    );
+    const now = live.current;
+    if (!now) return null;
+    if (now === api) return first();
+    const { url } = await now.checkout(offerId);
+    return live.current ? url : null;
+}
+
+const NOTHING: Omit<Held, 'offerId'> = { state: 'idle', error: null };
+
 /**
  * The buy flow, for a button of your own: `buy()` opens the checkout page, in a
  * new tab by default. Call it straight from a click handler, so the browser
  * lets the tab open.
  */
 export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResult {
-    const { api } = useMesubInternal();
-    const [state, setState] = useState<BuyState>('idle');
-    const [offer, setOffer] = useState<MesubOffer | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const latest = useRef(options);
-    latest.current = options;
-    const alive = useRef(true);
+    const { api, live } = useMesubInternal();
+    const [held, setHeld] = useState<Held>({ ...NOTHING, offerId });
+    const [read, setRead] = useState<{ offerId: string; offer: MesubOffer } | null>(null);
+    // Another offer: neither the refusal nor the price of the one before is its own.
+    const { state, error } = held.offerId === offerId ? held : NOTHING;
+    const offer = read?.offerId === offerId ? read.offer : null;
 
+    const latest = useRef({ options, offerId });
+    latest.current = { options, offerId };
+    const alive = useRef(true);
     useEffect(() => {
         alive.current = true;
+        return () => {
+            alive.current = false;
+        };
+    }, []);
+
+    useEffect(() => {
         let live = true;
-        setOffer(null);
         api.offer(offerId).then(
-            (read) => live && setOffer(read),
+            (offer) => live && setRead({ offerId, offer }),
             () => undefined,
         );
         return () => {
             live = false;
-            alive.current = false;
         };
     }, [api, offerId]);
 
+    // Back from the checkout: the browser hands the page over as it was left, `opening`.
+    useEffect(() => {
+        const back = (event: PageTransitionEvent) => {
+            if (event.persisted) setHeld((now) => ({ ...now, ...NOTHING }));
+        };
+        window.addEventListener('pageshow', back);
+        return () => window.removeEventListener('pageshow', back);
+    }, []);
+
     const buy = useCallback(async () => {
-        setState('opening');
-        setError(null);
-        const { onCheckout, target = 'new-tab' } = latest.current;
+        const say = (state: BuyState, error: string | null = null) => {
+            if (alive.current && latest.current.offerId === offerId) {
+                setHeld({ offerId, state, error });
+            }
+        };
+        say('opening');
+        const { onCheckout, target = 'new-tab' } = latest.current.options;
         const tab = !onCheckout && target === 'new-tab' ? blankTab() : null;
         try {
-            const { url } = await api.checkout(offerId);
+            const url = await linkFor(offerId, api, live);
+            // The page that asked is gone, for another customer's maybe.
+            if (url === null) {
+                tab?.close();
+                return;
+            }
             if (onCheckout) {
                 onCheckout(url);
-                if (alive.current) setState('idle');
+                say('idle');
             } else if (tab) {
                 // A tab the customer closed meanwhile is left closed.
                 if (!tab.closed) tab.location.href = url;
-                if (alive.current) setState('idle');
+                say('idle');
             } else {
                 // Same tab, or the new one was blocked: stays `opening` while the browser leaves.
                 window.location.assign(url);
             }
         } catch (failure) {
             tab?.close();
-            if (!alive.current) return;
-            if (signedOut(failure)) {
-                setState('signed-out');
-                setError('Sign in on this site to buy.');
-            } else {
-                setState('error');
-                setError(refusal(failure));
-            }
+            if (signedOut(failure)) say('signed-out', 'Sign in on this site to buy.');
+            else say('error', refusal(failure));
         }
-    }, [api, offerId]);
+    }, [api, live, offerId]);
 
     return { state, offer, error, buy };
 }

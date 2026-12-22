@@ -316,6 +316,28 @@ describe('a checkout that starts a free trial', () => {
         expect(said()).not.toMatch(PAID_WORDS);
     });
 
+    it('waits for its date once it landed, and never starts a second one', async () => {
+        let answer: Handler = () =>
+            json(201, {
+                subscription: trialing({ status: 'pending' }),
+                reason: 'We could not read when it started yet.',
+                reason_code: 'trial_unverified',
+            });
+        const { wallet } = setup({ overrides: { [SUBMIT]: (body) => answer(body) } });
+        await toReview();
+        await press('Start free trial');
+
+        await heading('Still confirming');
+        expect(said()).toContain('Your free trial is on Solana');
+        expect(said()).not.toMatch(PAID_WORDS);
+        expect(screen.queryByRole('button', { name: /Try again|another wallet/ })).toBeNull();
+
+        answer = () => json(201, { subscription: trialing() });
+        await press('Check again');
+        await heading('Your free trial has started');
+        expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps its words when the transaction expired and another is signed', async () => {
         let submits = 0;
         const { wallet } = setup({
@@ -552,7 +574,7 @@ describe('a trial in the list and in Manage', () => {
         });
 
         it.each([
-            [false, 'Your free trial has ended, and your access with it.'],
+            [false, 'Your free trial has ended, and this subscription gives no access.'],
             [true, 'Your free trial has ended.'],
         ])(
             'promises nothing when the cancel comes back unpaid, access %s',
@@ -818,7 +840,9 @@ describe('a trial in the list and in Manage', () => {
         expect(noteOf({ ...open, ...held })).toContain(
             `Stopped by the merchant, and you keep access until ${moment(open.access_until)}. Mesub charges nothing more, but the plan's owner could still charge it until you cancel it. A cancel takes effect when the current period on Solana ends.`,
         );
-        expect(noteOf({ ...open, ...held, access: false })).toContain('your access has ended');
+        expect(noteOf({ ...open, ...held, access: false })).toContain(
+            'this subscription no longer gives access',
+        );
         // Cancelled, its account still open: the plan's owner can pull until the period ends.
         const cancelled = noteOf({ ...open, ...held, status: 'cancelled', action: null });
         expect(cancelled).toContain(

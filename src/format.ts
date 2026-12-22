@@ -319,6 +319,18 @@ export function termsCancelUrl(message: string): string | null {
 }
 
 /**
+ * The line that says the transaction ends other subscriptions of the wallet
+ * (Mesub-io/backend#586), as signed but for its capital: null when it ends none.
+ */
+export function termsEndsOthers(message: string): string | null {
+    const line = termsLines(message).find((each) => each.label === 'Other subscriptions');
+    if (!line) return null;
+    const value = line.value.endsWith('.') ? line.value : `${line.value}.`;
+
+    return `${value.slice(0, 1).toUpperCase()}${value.slice(1)}`;
+}
+
+/**
  * Whether the terms say the first charge is the only one, as Mesub writes it:
  * `Amount: 2 USDC, a single charge`. Null when they name no amount at all.
  */
@@ -331,7 +343,7 @@ export function termsSingleCharge(message: string): boolean | null {
 }
 
 /** Mesub runs no charge this close to a plan's end: the margin its clock keeps against the chain's. */
-const END_MARGIN_MS = 120_000;
+export const END_MARGIN_MS = 120_000;
 
 /** Whether a plan ending at `endsAt` rules out a charge due at `dueMs`. Never on a plan with no end. */
 export function noChargeAt(dueMs: number, endsAt: string | null | undefined): boolean {

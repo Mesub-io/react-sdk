@@ -57,6 +57,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:exports": "node scripts/check-exports.mjs",
+    "check:next": "node scripts/check-next.mjs",
     "prepare": "husky || true",
     "prepublishOnly": "pnpm build && pnpm check:exports",
     "playground": "vite --config playground/vite.config.ts",

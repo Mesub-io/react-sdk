@@ -40,6 +40,44 @@ export function MesubDialog({
             if (typeof node.showModal === 'function') node.showModal();
             else node.setAttribute('open', '');
         }
+        // Closed, not only taken out: the browser then gives the focus back to what opened it.
+        return () => {
+            if (typeof node?.close === 'function') node.close();
+        };
+    }, []);
+
+    // Opened over a window of the page's own (Radix, shadcn/ui), which listens on the document
+    // and refuses every scroll outside itself. Listened to on the node: React's own listener can
+    // sit on the document too, where it is too late to stop it.
+    useEffect(() => {
+        const node = dialog.current;
+        const stop = (event: Event) => event.stopPropagation();
+        node?.addEventListener('wheel', stop, { passive: true });
+        node?.addEventListener('touchmove', stop, { passive: true });
+        return () => {
+            node?.removeEventListener('wheel', stop);
+            node?.removeEventListener('touchmove', stop);
+        };
+    }, []);
+
+    // Escape closes this window only. Such a window listens on the document for it, ahead of ours,
+    // and would close too, or alone when the focus is on none of our controls: heard first.
+    const close = useRef(onClose);
+    close.current = onClose;
+    useEffect(() => {
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.isComposing) return;
+            const { target } = event;
+            // Typed in something the page opened over this one.
+            if (target instanceof Element && target !== document.body) {
+                if (!dialog.current?.contains(target)) return;
+            }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            close.current();
+        };
+        window.addEventListener('keydown', escape, true);
+        return () => window.removeEventListener('keydown', escape, true);
     }, []);
 
     useEffect(() => {
@@ -71,12 +109,6 @@ export function MesubDialog({
                     event.clientY >= box.top &&
                     event.clientY <= box.bottom;
                 if (!inside) onClose();
-            }}
-            onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                    event.preventDefault();
-                    onClose();
-                }
             }}
         >
             {/* Empty on purpose: the CSS draws both icons with :empty. */}

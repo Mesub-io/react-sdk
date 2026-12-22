@@ -334,6 +334,8 @@ describe('every way out of the window, and back', () => {
         await close();
         await act(async () => read(json(200, { subscription: subscription() })));
         await act(async () => answer(paid()));
+        // Closed: whose it is, once more, as somebody else may have signed in.
+        await act(async () => read(json(200, { subscription: subscription() })));
 
         await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
         expect(await screen.findByRole('button', { name: 'Subscribed' })).toBeTruthy();
@@ -361,7 +363,9 @@ describe('every way out of the window, and back', () => {
 
     it('learns the end of it with the window closed', async () => {
         let answer!: (response: Response) => void;
-        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)));
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {
+            [READ]: () => json(200, { subscription: subscription({ status: 'pending' }) }),
+        });
         await pay();
         await heading('Confirming on Solana');
         await close();
@@ -579,6 +583,74 @@ describe('another customer on the same tab', () => {
         expect(said()).not.toContain('Nothing was charged');
         expect(screen.queryByRole('link', { name: 'View transaction' })).toBeNull();
         expect(screen.queryByRole('button', { name: /Try again|another wallet|Back/ })).toBeNull();
+    });
+
+    describe('signed in while the window is closed', () => {
+        /** The first customer pays and closes; `next` signs the second one in, then it is answered. */
+        async function answeredAfter(mode: 'key' | 'fetch' | 'cookie', who: 'A' | 'B') {
+            let signedIn = 'A';
+            let answer!: (response: Response) => void;
+            const routes = server(
+                checkout({
+                    'GET /plans/pro': () => json(200, plan),
+                    'POST /subscriptions': () => json(201, prepared()),
+                    [SUBMIT]: () => new Promise<Response>((resolve) => (answer = resolve)),
+                    [READ]: () =>
+                        signedIn === 'A'
+                            ? json(200, { subscription: subscription() })
+                            : notTheirs(null),
+                }),
+            );
+            const session = () => (url: string, init: RequestInit) => routes(url, init);
+            const first = session();
+            const onSubscribed = vi.fn();
+            let next!: () => void;
+            function Site() {
+                const [at, setAt] = useState({ customer: 'A', fetch: first });
+                next = () =>
+                    act(() => {
+                        signedIn = who;
+                        setAt({ customer: who, fetch: mode === 'fetch' ? session() : first });
+                    });
+                return (
+                    <MesubProvider
+                        key={mode === 'key' ? at.customer : 'site'}
+                        endpoint={ENDPOINT}
+                        fetch={at.fetch}
+                    >
+                        <SubscribeButton plan="pro" onSubscribed={onSubscribed} />
+                    </MesubProvider>
+                );
+            }
+            registerWallet();
+            render(<Site />);
+            await pay();
+            await heading('Confirming on Solana');
+            await close();
+            next();
+            await act(async () => answer(paid()));
+            await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+            return onSubscribed;
+        }
+
+        it.each(['key', 'fetch', 'cookie'] as const)(
+            'is told nothing of it, nor is their page (%s)',
+            async (mode) => {
+                const onSubscribed = await answeredAfter(mode, 'B');
+                expect(onSubscribed).not.toHaveBeenCalled();
+                expect(screen.queryByRole('button', { name: 'Subscribed' })).toBeNull();
+                await open();
+                expect(
+                    await screen.findByRole('button', { name: 'Continue with a wallet' }),
+                ).toBeTruthy();
+            },
+        );
+
+        it('is told to the one who made it, their token renewed meanwhile', async () => {
+            const onSubscribed = await answeredAfter('fetch', 'A');
+            expect(onSubscribed).toHaveBeenCalledTimes(1);
+            expect(screen.getByRole('button', { name: 'Subscribed' })).toBeTruthy();
+        });
     });
 
     describe('when its answer comes in after they signed in', () => {

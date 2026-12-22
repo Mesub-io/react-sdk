@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from 'react';
 import type { MesubApi } from './api';
 import type { MesubAction, MesubPlan, MesubSubscription } from './types';
 import type { SolanaChain } from './wallet';
@@ -23,6 +23,9 @@ export interface ManageRequest {
 /** What the provider hands to the hooks and the dialogs. Not part of the public API. */
 export interface MesubInternal {
     api: MesubApi;
+    // The one on screen when an answer comes in, for what outlives its window: a new one may be
+    // another customer's, and null, once the provider is gone, is nobody's.
+    live: RefObject<MesubApi | null>;
     // Where the merchant's routes are: what a send without an outcome is kept under.
     endpoint: string;
     chain: SolanaChain;
@@ -60,6 +63,12 @@ export function useMesubInternal(): MesubInternal {
  */
 export function useCurrentApi(): (api: MesubApi) => boolean {
     const { api } = useMesubInternal();
+    const current = useLive(api);
+    return useCallback((asked) => current.current === asked, [current]);
+}
+
+/** The api as of now, null once the component is gone. */
+export function useLive(api: MesubApi): RefObject<MesubApi | null> {
     const current = useRef<MesubApi | null>(api);
     current.current = api;
     useEffect(() => {
@@ -68,5 +77,5 @@ export function useCurrentApi(): (api: MesubApi) => boolean {
             current.current = null;
         };
     }, [api]);
-    return useCallback((asked) => current.current === asked, []);
+    return current;
 }

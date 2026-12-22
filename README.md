@@ -147,7 +147,10 @@ dialog, from the plan to the receipt:
    new terms, they are shown and signed again. A server whose `@mesub/node`
    predates the route answers 404: the transaction of the review is signed.
 5. **Confirming**: both go to `POST /subscriptions/:id/submit`. Mesub co-signs
-   and sends the transaction, and `onSubscribed` fires once it landed.
+   and sends the transaction, and `onSubscribed` fires once it landed. With the
+   window closed before that, your server is asked first whose the subscription is
+   (`GET /subscriptions/:id`): without that word, `onSubscribed` waits until
+   Subscribe is opened again.
    A transaction that expired before it was sent (`transaction_expired`, as an
    error code or as the submit's `reason_code`) is replaced once, for the same
    subscription, and signed again; a second expiry in a row stops with "Nothing
@@ -398,8 +401,9 @@ for (const key of Object.keys(sessionStorage)) {
   `transaction_failed`: nothing was charged, and Try again. A code that says a
   payment did land (`earlier_subscription_running`, `subscription_remade`,
   `subscription_mismatch`): Mesub's reason and whom to contact, with no other
-  try. Any other code: Mesub's reason, as written, and Try again, with no word on
-  the money.
+  try. `trial_unverified`, or a code Mesub added since, on a subscription still
+  `pending`: it may be on Solana already, so Check again, never a second one. Any
+  other code: Mesub's reason, as written, and Try again, with no word on the money.
 - **Mesub refuses** to prepare it (409: already subscribed, not enough to pay
   the first period, plan closed...): its message, as written, but for those it
   words for you, the merchant (`lifetime_access_held`, `stopped_by_merchant`,

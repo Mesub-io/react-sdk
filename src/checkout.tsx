@@ -1,6 +1,14 @@
 import { useWallets, type UiWallet } from '@wallet-standard/react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { busyFor, deadlineOf, routeMissing, signedOut, termsDeadlineOf, unreachable } from './api';
+import {
+    busyFor,
+    deadlineOf,
+    routeMissing,
+    signedOut,
+    termsDeadlineOf,
+    unreachable,
+    type MesubApi,
+} from './api';
 import { useMesubInternal, type SubscribeState } from './context';
 import { MesubDialog, type DialogScreen } from './dialog';
 import { MesubClientError } from './errors';
@@ -148,6 +156,13 @@ const LANDED = [
     'subscription_mismatch',
     'dev_not_running',
 ];
+/** The `reason_code`s of a send Mesub has not settled yet. */
+const OPEN = ['nothing_landed', 'trial_unverified'];
+/**
+ * The `reason_code`s that end a send. With any other, one Mesub added since included, a
+ * subscription still pending is checked again: it may be on chain already.
+ */
+const SETTLED = ['transaction_expired', 'transaction_failed', 'not_our_transaction', ...LANDED];
 const FRESH_TERMS = 'The terms had expired. These are fresh: check them again.';
 const EXPIRED =
     'The transaction expired before it was sent. Nothing was charged: approve this one.';
@@ -345,7 +360,7 @@ function notPrepared(error: unknown, merchant: string): Failure {
  * signatures, then Mesub sends. One dialog from the click to "Done".
  */
 export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged }: CheckoutProps) {
-    const { api, chain, endpoint, manageUrl, openInWalletUrl } = useMesubInternal();
+    const { api, live, chain, endpoint, manageUrl, openInWalletUrl } = useMesubInternal();
     const wallets = useWallets();
     const titleId = useId();
 
@@ -432,7 +447,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         before.lost = true;
         before.theirs = false;
         setView({ name: 'reopening' });
-        const whose = await whoseIs(before);
+        const whose = await whoseIs(before, api);
         // Another window speaks for it since, or this one began something else.
         if (before.owner !== self.current || (alive.current && !current())) return;
         if (whose === 'another') {
@@ -448,19 +463,23 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     }
 
     /** Whose a send is, by what the one signed in now can read. */
-    const whoseIs = (held: Sent) =>
-        api.subscription(held.id).then(
+    const whoseIs = (held: Sent, asked: MesubApi) =>
+        asked.subscription(held.id).then(
             () => 'theirs' as const,
             (error: unknown) => (anothers(error) ? 'another' : 'unknown'),
         );
 
     /**
-     * Whether an answer waited for since an earlier window may be shown and told. The one who made
-     * the payment may have signed out while it was on its way: without proof, it is checked again.
+     * Whether an answer may be shown and told, when somebody else may have signed in since it was
+     * asked for: asked of the session on screen now. Without proof, it stays kept, to be checked.
      */
     async function provenTheirs(handed: Sent, current: () => boolean) {
-        const whose = await whoseIs(handed);
+        const asked = live.current;
+        // The page that held it is gone, for another customer's maybe.
+        if (!asked) return false;
+        const read = await whoseIs(handed, asked);
         if (handed.owner !== self.current) return false;
+        const whose = live.current === asked ? read : 'unknown';
         handed.theirs = whose === 'theirs';
         if (whose === 'another' && current()) toPlan();
         if (whose === 'unknown' && current()) {
@@ -695,6 +714,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             asked: Date.now(),
             lost: false,
             answer: null,
+            by: null,
             owner: null,
             told: false,
             theirs: true,
@@ -768,9 +788,12 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         keepSend(place, handed);
         setView({ name: 'submitting', signature: linkOf(handed) });
         const joined = handed.answer !== null;
-        const unproven = () => joined && !handed.theirs;
+        // The window that asked is still up, on the same session: nobody else can have signed in.
+        const unproven = () =>
+            !alive.current || handed.by !== live.current || (joined && !handed.theirs);
         let settled;
         try {
+            if (!handed.answer) handed.by = api;
             handed.answer ??= api.submit(handed.id, handed.signed).finally(() => {
                 handed.answer = null;
             });
@@ -798,16 +821,25 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             made(handed, subscription, current);
             return;
         }
-        // Not yet on chain: the same transaction may still land, so it is checked, not replaced.
-        // So is a reason with no code, after a send that got no answer.
-        if (code === 'nothing_landed' || (!code && handed.lost)) {
+        // Not settled yet: the same transaction may still land, or did, so it is checked, not
+        // replaced. So is a reason with no code, after a send that got no answer.
+        const open = code
+            ? OPEN.includes(code) ||
+              (!SETTLED.includes(code) && sendSaid(subscription.status) === 'unknown')
+            : handed.lost;
+        if (open) {
             handed.lost = true;
             keepSend(place, handed);
             if (current()) {
+                const { notLanded, unverified, noAnswer } = words;
                 pending(
                     handed,
                     'Still confirming',
-                    code === undefined ? words.noAnswer : words.notLanded,
+                    code === 'nothing_landed'
+                        ? notLanded
+                        : code === 'trial_unverified'
+                          ? unverified
+                          : noAnswer,
                 );
             }
             return;

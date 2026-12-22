@@ -305,6 +305,8 @@ export interface CheckoutWords {
     /** The money line, while it may still land. */
     pending: string;
     notLanded: string;
+    /** It landed, and Mesub could not read yet when: a trial's dates start there. */
+    unverified: string;
     noAnswer: string;
     /** Opened again while the last send has no outcome: checked before anything new is signed. */
     before: string;
@@ -334,6 +336,8 @@ const PAID: CheckoutWords = {
     pending: 'Payment may be pending.',
     notLanded:
         'The transaction has not landed yet. Wait a moment, then check again: nothing is paid twice.',
+    unverified:
+        'The transaction is on Solana, and Mesub is still checking it. Wait a moment, then check again: nothing is paid twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: nothing is paid twice.',
     before: 'Your last payment for this plan got no answer. Check what became of it before you pay again.',
@@ -360,6 +364,8 @@ const FREE = (days: number): CheckoutWords => ({
     pending: 'Your free trial may still start.',
     notLanded:
         'The transaction has not landed yet. Wait a moment, then check again: you are never subscribed twice.',
+    unverified:
+        'Your free trial is on Solana, and Mesub is still checking when it started. Wait a moment, then check again: you are never subscribed twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: you are never subscribed twice.',
     before: 'Your last try to start this free trial got no answer. Check what became of it before you start again.',

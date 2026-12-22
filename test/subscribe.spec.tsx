@@ -1344,6 +1344,7 @@ describe('submit', () => {
             overrides: {
                 'POST /subscriptions/sub_1/submit': () =>
                     new Promise<Response>((resolve) => (answer = resolve)),
+                'GET /subscriptions/sub_1': () => json(200, { subscription: subscription() }),
             },
         });
 
@@ -1681,12 +1682,14 @@ describe('a fresh transaction, once the terms are signed', () => {
     });
 
     /** Submit settled nothing, for that `reason_code`, in a sentence the widget never reads. */
-    const unsettled = (code: string) => () =>
-        json(201, {
-            subscription: subscription({ status: 'pending', access: false }),
-            reason: 'Reworded any day.',
-            reason_code: code,
-        });
+    const unsettled =
+        (code: string, status: 'pending' | 'failed' = 'pending') =>
+        () =>
+            json(201, {
+                subscription: subscription({ status, access: false }),
+                reason: 'Reworded any day.',
+                reason_code: code,
+            });
 
     it('replaces one that expired while its outcome was unknown, on Check again', async () => {
         const { fetch, wallet } = setup({
@@ -1772,7 +1775,7 @@ describe('a fresh transaction, once the terms are signed', () => {
     });
 
     it("shows Mesub's sentence for a code it does not know, and promises nothing on the money", async () => {
-        setup({ overrides: { [SUBMIT]: unsettled('named_later') } });
+        setup({ overrides: { [SUBMIT]: unsettled('named_later', 'failed') } });
 
         const dialog = await toReview();
         sign();
@@ -1783,6 +1786,23 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(within(dialog).getByRole('alert').textContent).toBe('Reworded any day.');
         expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
     });
+
+    it.each(['trial_unverified', 'named_later'])(
+        'checks one still pending, never starts another: %s',
+        async (code) => {
+            const { wallet } = setup({ overrides: { [SUBMIT]: unsettled(code) } });
+
+            const dialog = await toReview();
+            sign();
+
+            await within(dialog).findByRole('heading', { name: 'Still confirming' });
+            expect(within(dialog).getByText('Payment may be pending.')).toBeTruthy();
+            expect(within(dialog).queryByRole('button', { name: /Try again|another/ })).toBeNull();
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }));
+            await within(dialog).findByRole('heading', { name: 'Still confirming' });
+            expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+        },
+    );
 
     it('says nothing was charged when it failed on chain', async () => {
         setup({ overrides: { [SUBMIT]: unsettled('transaction_failed') } });

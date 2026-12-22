@@ -7,7 +7,7 @@ import {
     type ButtonHTMLAttributes,
     type MouseEvent,
 } from 'react';
-import { signedOut } from './api';
+import { signedOut, type MesubApi } from './api';
 import { useMesubInternal } from './context';
 import { MesubClientError } from './errors';
 import { grouped, priceOf } from './format';
@@ -97,14 +97,15 @@ function blankTab(): Window | null {
     }
 }
 
-/** Where the last buy stands, and of which offer. */
+/** Where the last buy stands, of which offer, and for whom: a new api may be another customer's. */
 interface Held {
     offerId: string;
+    api: MesubApi;
     state: BuyState;
     error: string | null;
 }
 
-const NOTHING: Omit<Held, 'offerId'> = { state: 'idle', error: null };
+const NOTHING: Omit<Held, 'offerId' | 'api'> = { state: 'idle', error: null };
 
 /**
  * The buy flow, for a button of your own: `buy()` opens the checkout page, in a
@@ -112,11 +113,11 @@ const NOTHING: Omit<Held, 'offerId'> = { state: 'idle', error: null };
  * lets the tab open.
  */
 export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResult {
-    const { api } = useMesubInternal();
-    const [held, setHeld] = useState<Held>({ ...NOTHING, offerId });
+    const { api, live } = useMesubInternal();
+    const [held, setHeld] = useState<Held>({ ...NOTHING, offerId, api });
     const [read, setRead] = useState<{ offerId: string; offer: MesubOffer } | null>(null);
-    // Another offer: neither the refusal nor the price of the one before is its own.
-    const { state, error } = held.offerId === offerId ? held : NOTHING;
+    // Another offer, or customer: neither the refusal nor the price of the one before is its own.
+    const { state, error } = held.offerId === offerId && held.api === api ? held : NOTHING;
     const offer = read?.offerId === offerId ? read.offer : null;
 
     const latest = useRef({ options, offerId });
@@ -143,7 +144,7 @@ export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResu
     // Back from the checkout: the browser hands the page over as it was left, `opening`.
     useEffect(() => {
         const back = (event: PageTransitionEvent) => {
-            if (event.persisted) setHeld((now) => ({ ...NOTHING, offerId: now.offerId }));
+            if (event.persisted) setHeld((now) => ({ ...now, ...NOTHING }));
         };
         window.addEventListener('pageshow', back);
         return () => window.removeEventListener('pageshow', back);
@@ -152,7 +153,7 @@ export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResu
     const buy = useCallback(async () => {
         const say = (state: BuyState, error: string | null = null) => {
             if (alive.current && latest.current.offerId === offerId) {
-                setHeld({ offerId, state, error });
+                setHeld({ offerId, api, state, error });
             }
         };
         say('opening');
@@ -160,6 +161,11 @@ export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResu
         const tab = !onCheckout && target === 'new-tab' ? blankTab() : null;
         try {
             const { url } = await api.checkout(offerId);
+            // Made for whoever clicked: not for the customer who signed in since.
+            if (live.current !== api) {
+                tab?.close();
+                return;
+            }
             if (onCheckout) {
                 onCheckout(url);
                 say('idle');
@@ -173,10 +179,11 @@ export function useBuy(offerId: string, options: UseBuyOptions = {}): UseBuyResu
             }
         } catch (failure) {
             tab?.close();
+            if (live.current !== api) return;
             if (signedOut(failure)) say('signed-out', 'Sign in on this site to buy.');
             else say('error', refusal(failure));
         }
-    }, [api, offerId]);
+    }, [api, live, offerId]);
 
     return { state, offer, error, buy };
 }

@@ -316,6 +316,28 @@ describe('a checkout that starts a free trial', () => {
         expect(said()).not.toMatch(PAID_WORDS);
     });
 
+    it('waits for its date once it landed, and never starts a second one', async () => {
+        let answer: Handler = () =>
+            json(201, {
+                subscription: trialing({ status: 'pending' }),
+                reason: 'We could not read when it started yet.',
+                reason_code: 'trial_unverified',
+            });
+        const { wallet } = setup({ overrides: { [SUBMIT]: (body) => answer(body) } });
+        await toReview();
+        await press('Start free trial');
+
+        await heading('Still confirming');
+        expect(said()).toContain('Your free trial is on Solana');
+        expect(said()).not.toMatch(PAID_WORDS);
+        expect(screen.queryByRole('button', { name: /Try again|another wallet/ })).toBeNull();
+
+        answer = () => json(201, { subscription: trialing() });
+        await press('Check again');
+        await heading('Your free trial has started');
+        expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps its words when the transaction expired and another is signed', async () => {
         let submits = 0;
         const { wallet } = setup({

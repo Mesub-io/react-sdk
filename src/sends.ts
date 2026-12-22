@@ -1,4 +1,4 @@
-import { unsaid } from './api';
+import { unsaid, type MesubApi } from './api';
 import { MesubClientError } from './errors';
 import type { MesubSubscriptionStatus, Settled } from './types';
 import type { Signer } from './wallet';
@@ -28,6 +28,8 @@ export interface Sent {
     signer: Signer | null;
     // The request on its way, shared: a checkout opened meanwhile waits for the same one.
     answer: Promise<Settled> | null;
+    // What that request was made with: another one since may be another customer's.
+    by: MesubApi | null;
     // The checkout that speaks for it: the last one opened, even once closed.
     owner: object | null;
     // The merchant's page was told it is subscribed: once, whoever waits.
@@ -96,6 +98,7 @@ export function heldSend(place: string): Sent | null {
             lost: true,
             signer: null,
             answer: null,
+            by: null,
             owner: null,
             told: false,
             theirs: false,
@@ -108,7 +111,10 @@ export function heldSend(place: string): Sent | null {
     }
 }
 
-type Stored = Omit<Sent, 'lost' | 'signer' | 'answer' | 'owner' | 'told' | 'theirs' | 'stored'>;
+type Stored = Omit<
+    Sent,
+    'lost' | 'signer' | 'answer' | 'by' | 'owner' | 'told' | 'theirs' | 'stored'
+>;
 
 function isStored(value: unknown): value is Stored {
     if (typeof value !== 'object' || value === null) return false;

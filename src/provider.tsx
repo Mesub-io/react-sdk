@@ -3,6 +3,7 @@ import { createApi, type FetchLike } from './api';
 import { Checkout } from './checkout';
 import {
     MesubContext,
+    useLive,
     type ManageRequest,
     type MesubInternal,
     type MesubTheme,
@@ -57,6 +58,7 @@ export function MesubProvider({
     children,
 }: MesubProviderProps) {
     const api = useMemo(() => createApi({ endpoint, fetch }), [endpoint, fetch]);
+    const live = useLive(api);
     const plans = useMemo(() => new Map<string, Promise<MesubPlan>>(), [api]);
     const [open, setOpen] = useState<Open | null>(null);
     const [revision, setRevision] = useState(0);
@@ -126,6 +128,7 @@ export function MesubProvider({
     const value = useMemo<MesubInternal>(
         () => ({
             api,
+            live,
             endpoint,
             chain,
             theme,
@@ -140,6 +143,7 @@ export function MesubProvider({
         }),
         [
             api,
+            live,
             endpoint,
             chain,
             theme,

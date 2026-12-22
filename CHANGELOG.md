@@ -48,8 +48,14 @@ those of Mesub-io/react-sdk.
   a reload when the browser refuses `sessionStorage`, is not covered. A cancel,
   resume or close with no answer is checked too, as long as its window is open.
 - Another customer who signs in on that tab sees nothing of that payment and can
-  subscribe. An answer that comes in after they signed in is shown, and
-  `onSubscribed` called, only once your server says the subscription is theirs. The README says what the tab keeps, and how to clear it at sign-out.
+  subscribe. An answer that comes in once the window is closed, or the session
+  changed, is shown, and `onSubscribed` called, only when your server says the
+  subscription is of whoever is signed in then; otherwise Subscribe opens on it. The
+  README says what the tab keeps, and how to clear it at sign-out.
+- A submit Mesub has not settled yet (`trial_unverified`: the free trial is on
+  Solana, its date not read yet), or a code it added since on a subscription still
+  `pending`, is checked again. It used to say that it failed, and offer another try.
+- `BuyButton`: a link or a refusal answered after another customer signed in is dropped.
 - Such a payment can still be checked once its plan is taken down.
 - A subscription that has ended by the time it is found, or gives no access, is
   said so: no "You are subscribed", and `onSubscribed` is not called.

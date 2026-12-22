@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import {
     BuyButton,
     ManageButton,
@@ -352,6 +353,73 @@ describe('BuyButton', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
 
         expect((await screen.findByRole('alert')).textContent).toContain('This offer is not sold.');
+    });
+});
+
+describe('another customer signed in since the click', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** The first customer's click, still unanswered as the second one signs in. */
+    async function clicked(mode: 'key' | 'fetch', onCheckout?: (url: string) => void) {
+        let answer!: (response: Response) => void;
+        const tab = { closed: false, close: vi.fn(), location: { href: 'about:blank' } };
+        vi.stubGlobal('open', () => tab);
+        const routes = server({
+            'GET /offers/offer_1': () => json(200, lifetime),
+            'POST /offers/offer_1/checkout': () =>
+                new Promise<Response>((resolve) => (answer = resolve)),
+        });
+        const session = () => (url: string, init: RequestInit) => routes(url, init);
+        const first = session();
+        let signIn!: () => void;
+        function Site() {
+            const [at, setAt] = useState({ customer: 'A', fetch: first });
+            signIn = () => act(() => setAt({ customer: 'B', fetch: session() }));
+            return (
+                <MesubProvider
+                    key={mode === 'key' ? at.customer : 'site'}
+                    endpoint={ENDPOINT}
+                    fetch={at.fetch}
+                >
+                    <BuyButton offer="offer_1" onCheckout={onCheckout} />
+                </MesubProvider>
+            );
+        }
+        render(<Site />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Buy for 199 USDC' }));
+        return { tab, signIn, answers: (response: Response) => act(async () => answer(response)) };
+    }
+
+    it.each(['key', 'fetch'] as const)('opens nobody the link of the first (%s)', async (mode) => {
+        const { tab, signIn, answers } = await clicked(mode);
+        signIn();
+        await answers(json(201, { url: 'https://mesub.io/c/first' }));
+
+        expect(tab.location.href).toBe('about:blank');
+        expect(tab.close).toHaveBeenCalled();
+        expect(await screen.findByRole('button', { name: 'Buy for 199 USDC' })).toBeTruthy();
+    });
+
+    it.each(['key', 'fetch'] as const)('hands no link of the first over (%s)', async (mode) => {
+        const onCheckout = vi.fn();
+        const { signIn, answers } = await clicked(mode, onCheckout);
+        signIn();
+        await answers(json(201, { url: 'https://mesub.io/c/first' }));
+
+        expect(onCheckout).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('says no refusal of the first (answered after: %s)', async (after) => {
+        const { signIn, answers } = await clicked('fetch');
+        const refused = () => answers(refusal(409, 'lifetime_already_held', 'Held.'));
+        if (after) signIn();
+        await refused();
+        if (!after) {
+            await screen.findByRole('alert');
+            signIn();
+        }
+
+        expect(screen.queryByRole('alert')).toBeNull();
     });
 });
 

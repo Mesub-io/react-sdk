@@ -95,8 +95,9 @@ const authed = useCallback(
 ```
 
 Keep it in `useCallback`, on what it reads: a new function is a new customer to
-the widget, which then reads everything again. Written in place, it does so at
-every render.
+the widget, which drops every answer still on its way and reads everything
+again. Written in place, it does so at every render. On a page that renders
+faster than your server answers (a countdown), a list then stays on "Loading".
 
 With a cookie, nothing tells the widget that somebody else signed in. If your
 page stays mounted then (an account switcher, a team picker), key the provider
@@ -339,12 +340,41 @@ own id or their email, never by a wallet.
 Each one has its own screen, and says whether anything moved: "Nothing was
 charged." (or "Nothing changed.") only when nothing can have landed.
 
-A payment sent with no answer is never followed by a second one. Its outcome
-stays "Payment may be pending", with Check again as the only way on, until Mesub
-says what became of it: a sign-in lost since, a 403, a 404, a 429, a 5xx or a
-page of your site's says nothing of it. It is kept by the tab (`sessionStorage`):
-closing the window, leaving the page or reloading it does not forget it, and
-Subscribe opens on it again.
+In the same tab, a payment sent with no answer is checked before another one can
+be made for that plan. It stays "Payment may be pending", with Check again as the
+only way on, until Mesub says what became of it: a sign-in lost since, a 403, a
+429, a 5xx or a page of your site's says nothing of it. Closing the window,
+leaving the page or reloading it does not forget it, and Subscribe opens on it
+again.
+
+This does not cover:
+
+- another tab, another browser or a wallet's own browser;
+- another plan;
+- a reload, when the browser refuses `sessionStorage`;
+- a cancel, a resume or a close: one with no answer is checked in its window, and
+  closing that window forgets it. The list then says what Mesub knows.
+
+Your server knows every subscription of a customer: ask it before you offer a
+plan again.
+
+**What is kept in the tab.** `sessionStorage` holds one entry per plan, under
+`mesub:sent:`: the subscription's id, the signed transaction and its signature,
+the terms and theirs, the wallet's address, a cancel link and the date. No key,
+and nothing that can pay again. It goes once the outcome is known, or with the
+tab.
+
+**When another customer signs in on that tab**, your server answers 404 for a
+subscription that is not theirs: they see nothing of it and can subscribe. It
+stays for the one who made it, until the new customer sends a payment for the
+same plan. To clear it as a customer signs out, remove the entries: the next
+customer finds nothing, and the one who left is no longer warned.
+
+```ts
+for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith('mesub:sent:')) sessionStorage.removeItem(key);
+}
+```
 
 - **Nobody signed in on your site** (your routes answer 401): the dialog says
   to sign in first and offers nothing to sign; the list says to sign in.

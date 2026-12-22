@@ -40,16 +40,23 @@ those of Mesub-io/react-sdk.
 - A subscription its merchant stopped says so, and until when access runs; it
   cannot be resumed, even once cancelled, and subscribing again
   (`stopped_by_merchant`) says to contact the merchant.
-- **A payment left without an answer is never followed by a second one.** Once a
-  submit got no answer, only Mesub's own word on that transaction ends "Payment
-  may be pending". A 401, 403, 404, 429 or a sign-in page on Check again used to
-  say "Nothing was charged." and offer another wallet. The tab remembers it over a
-  closed window, a page left and a reload. Same for a cancel, resume or close the
-  wallet sent.
+- **In the same tab, a payment sent with no answer is checked before another one
+  can be made for that plan.** Only Mesub's own word on that transaction ends
+  "Payment may be pending". A 401, 403, 404, 429 or a sign-in page on Check again
+  used to say "Nothing was charged." and offer another wallet. The tab remembers
+  it over a closed window, a page left and a reload. Another tab, another plan, or
+  a reload when the browser refuses `sessionStorage`, is not covered. A cancel,
+  resume or close with no answer is checked too, as long as its window is open.
+- Another customer who signs in on that tab sees nothing of that payment and can
+  subscribe. The README says what the tab keeps, and how to clear it at sign-out.
+- Such a payment can still be checked once its plan is taken down.
+- A subscription that has ended by the time it is found, or gives no access, is
+  said so: no "You are subscribed", and `onSubscribed` is not called.
 - Builds in a new Next.js app: `next build` failed with `cacheComponents`, on by
   default, on `SubscribeButton` and `ManageSubscriptions`.
 - Works in a Radix or shadcn/ui dialog, where clicks and scrolls were lost. The
-  focus goes back to the button when the window closes.
+  focus goes back to the button when the window closes, and Escape closes this
+  window only.
 - The review's next charge is the date the terms name: for a customer who comes
   back, it can be days away, not a period.
 - When the transaction ends other subscriptions of the wallet, the review says so
@@ -64,7 +71,8 @@ those of Mesub-io/react-sdk.
   `BuyButton` can be pressed again after the way back from the checkout.
 - `ManageButton` opens a subscription that will be charged before one that was
   cancelled.
-- After Pay now, the list is read again for a minute, and shows the payment.
+- After Pay now, the list is read again for a minute, and shows the payment, two
+  of them at once and a `fetch` that changed meanwhile included.
 - Cancelling once the paid period is over promises no date of access. A parked
   subscription that was cancelled says so, a card says when it gives no access, and a
   cancelled one that was paid up speaks of no missed payment.
@@ -74,8 +82,9 @@ those of Mesub-io/react-sdk.
   access, not that the customer has none: a lifetime purchase may let them in.
 - An action already done elsewhere reads the list again; `manage(id)` answers for
   that subscription only; a late answer to a list, or to a Pay now, made with an earlier `fetch` is dropped.
-- The README's `fetch` example is kept in `useCallback`: written in place, it had
-  everything read again at each render.
+- The README's `fetch` example is kept in `useCallback`: written in place, it has
+  everything read again at each render. On a page that renders faster than your
+  server answers, a list then stays on "Loading".
 
 ## 0.1.6 (2026-12-15)
 

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
+    ManageSubscriptions,
     MesubProvider,
     SubscribeButton,
     useSubscribe,
@@ -10,6 +11,7 @@ import { moment, planEnd } from '../src/format';
 import { forgetSends } from '../src/sends';
 import type { PreparedSubscription } from '../src/types';
 import {
+    bodies,
     checkout,
     ENDPOINT,
     FRESH,
@@ -25,7 +27,8 @@ import { registerWallet } from './wallets';
 
 /**
  * What the opening of free trials brings besides the trial: a customer the
- * merchant lets back pays nothing before a date (`no_charge_until`).
+ * merchant lets back pays nothing before a date (`no_charge_until`), and a
+ * resume made around the end of a trial can be undated, or too late.
  */
 
 const DAY = 86_400_000;
@@ -368,5 +371,195 @@ describe('a customer let back, with nothing to pay before a date', () => {
         expect(rows().at(-1)).toBe('Receipt: View');
         expect(said()).not.toContain('Mesub will charge you nothing');
         expect(onSubscribed.mock.calls[0]![0]).not.toHaveProperty('no_charge_until');
+    });
+});
+
+describe('a resume around the end of a free trial', () => {
+    const UNDATED =
+        'We cannot tell yet whether this resume landed before the free trial ended, so the subscription stays cancelled for now. Mesub checks again on its own.';
+    const OVER =
+        'The free trial is over, so this resume starts nothing again and nothing is charged. Subscribe again to come back.';
+    const cancelled = subscription({
+        status: 'cancelled',
+        payment_status: 'none',
+        current_period_start: null,
+        current_period_end: null,
+        next_charge_at: null,
+        trial_ends_at: minute(1),
+        access_until: minute(1),
+        resume_until: minute(1),
+    });
+    const running = { ...cancelled, status: 'trialing' as const, next_charge_at: minute(1) };
+    const stopped = {
+        ...cancelled,
+        status: 'stopped' as const,
+        stop_reason: 'trial_over' as const,
+        access: false,
+        resume_until: null,
+    };
+    const RESUME = 'POST /subscriptions/sub_1/resume';
+    const CONFIRM = `${RESUME}/confirm`;
+    const built = (more = {}) =>
+        json(201, {
+            transaction: preparedNow().transaction,
+            last_valid_block_height: '1',
+            ...more,
+        });
+
+    function list(overrides: Record<string, Handler>) {
+        const fetch = server(
+            checkout({
+                'GET /plans/pro': () => json(200, { ...plan, trial_days: 7 }),
+                'GET /subscriptions': () =>
+                    json(200, { subscriptions: [cancelled], has_more: false }),
+                'POST /subscriptions': () => json(201, paidNow()),
+                [RESUME]: () => built(),
+                ...overrides,
+            }),
+        );
+        const wallet = registerWallet();
+        render(
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <ManageSubscriptions />
+            </MesubProvider>,
+        );
+        return { fetch, wallet };
+    }
+    async function resume() {
+        await press('Resume');
+        await press('Resume subscription');
+        const wallets = await screen
+            .findByRole('button', { name: /Fake Wallet/ }, { timeout: 300 })
+            .catch(() => null);
+        if (wallets) fireEvent.click(wallets);
+    }
+
+    it.each([
+        ['sent by the wallet', CONFIRM, {}],
+        ['sent by Mesub', `${RESUME}/submit`, { signs_first: 'wallet' }],
+    ])('is checked again while undated, and never signed twice: %s', async (_, route, more) => {
+        const answers = [
+            () =>
+                json(201, {
+                    subscription: cancelled,
+                    reason: UNDATED,
+                    reason_code: 'resume_undated',
+                }),
+            // A silence in between is no refusal: it was sent.
+            () => refusal(502, 'network', 'No answer.'),
+            () => json(201, { subscription: running }),
+        ];
+        const { fetch } = list({
+            [RESUME]: () => built(more),
+            [route]: () => answers.shift()!(),
+        });
+        await resume();
+
+        await heading('Still confirming');
+        expect(screen.getByRole('alert').textContent).toBe(UNDATED);
+        // It landed: nothing says that it may, nor that nothing changed.
+        expect(said()).not.toMatch(/may still land|Nothing changed/);
+        expect(buttons()).toEqual(['Close', 'Check again']);
+
+        await press('Check again');
+        await waitFor(() => expect(said()).not.toContain(UNDATED));
+        await press('Check again');
+        await heading('Subscription resumed');
+        expect(bodies(fetch, RESUME)).toHaveLength(1);
+        expect(new Set(bodies(fetch, route).map((body) => JSON.stringify(body))).size).toBe(1);
+    });
+
+    it('asks again when Mesub cannot date the one made in the wallet', async () => {
+        const answers = [() => refusal(409, 'resume_undated', UNDATED), () => built()];
+        list({
+            [RESUME]: () => answers.shift()!(),
+            [CONFIRM]: () => json(201, { subscription: running }),
+        });
+        await resume();
+        await heading('Still confirming');
+        expect(screen.getByRole('alert').textContent).toBe(UNDATED);
+        expect(buttons()).toEqual(['Close', 'Check again']);
+        await press('Check again');
+        await heading('Subscription resumed');
+    });
+
+    it.each<[string, Record<string, Handler>, string]>([
+        [
+            'said by the confirm',
+            {
+                [CONFIRM]: () =>
+                    json(201, { subscription: stopped, reason: OVER, reason_code: 'trial_over' }),
+            },
+            OVER,
+        ],
+        [
+            // Mesub settled it on its own between two checks: the confirm finds it stopped.
+            'settled since',
+            {
+                [CONFIRM]: () =>
+                    json(201, {
+                        subscription: stopped,
+                        reason: 'This subscription is no longer cancelled, so there is nothing to resume.',
+                        reason_code: 'subscription_not_cancelled',
+                    }),
+            },
+            'Your free trial has ended. To come back, subscribe again: the first payment is then taken right away.',
+        ],
+        [
+            'said as it is built',
+            {
+                [RESUME]: () =>
+                    refusal(409, 'subscription_stopped', 'It is stopped. Subscribe again.'),
+            },
+            'It is stopped. Subscribe again.',
+        ],
+    ])('leads to a new subscribe once too late: %s', async (_, overrides, words) => {
+        list(overrides);
+        await resume();
+
+        await heading('Too late to resume');
+        expect(screen.getByRole('alert').textContent).toBe(words);
+        expect(buttons()).toEqual(['Close', 'Subscribe again']);
+
+        await press('Subscribe again');
+        await press('Continue with a wallet');
+        await press(/Fake Wallet/);
+        await screen.findByText('Pays from');
+        expect(buttons()).toContain('Sign and pay 10 USDC');
+    });
+
+    it('goes back to the checkout that offered the resume', async () => {
+        const answers = [
+            () =>
+                json(409, {
+                    error: {
+                        code: 'subscription_cancelled',
+                        message: 'Cancelled.',
+                        subscription_id: 'sub_1',
+                        can_resume: true,
+                        closable_from: null,
+                    },
+                }),
+            () => json(201, paidNow()),
+        ];
+        mount({
+            answer: paidNow(),
+            settled: cancelled,
+            overrides: {
+                'POST /subscriptions': () => answers.shift()!(),
+                [RESUME]: () => built(),
+                [CONFIRM]: () =>
+                    json(201, { subscription: stopped, reason: OVER, reason_code: 'trial_over' }),
+            },
+        });
+        await press('Subscribe');
+        await press('Continue with a wallet');
+        await press(/Fake Wallet/);
+        await press('Resume it');
+        await press('Resume subscription');
+        await heading('Too late to resume');
+        await press('Subscribe again');
+        await screen.findByText('Pays from');
+        expect(buttons()).toContain('Sign and pay 10 USDC');
     });
 });

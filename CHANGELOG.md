@@ -13,6 +13,9 @@ those of Mesub-io/react-sdk.
   "Sign and subscribe", no longer "Sign and pay 10 USDC". `onSubscribed` and
   `subscribe()` then give a subscription with `no_charge_until`: nothing was paid, even
   when its `status` is `active`.
+- A resume made around the end of a free trial offers what helps, no longer "Try again":
+  "Check again" while Mesub cannot date it (`resume_undated`), with nothing new to sign,
+  and "Subscribe again", which opens the checkout, once it came too late (`trial_over`).
 
 ## 0.2.0 (unreleased)
 

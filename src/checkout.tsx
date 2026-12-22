@@ -1176,6 +1176,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 onChanged={() => latest.current.onChanged?.()}
                 onRefused={(error) => stuck(blocked, error)}
                 onDone={view.way.action === 'close' ? () => closed(blocked.signer) : undefined}
+                onSubscribe={() => void prepare(blocked.signer)}
             />
         );
     }

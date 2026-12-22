@@ -406,6 +406,8 @@ for (const key of Object.keys(sessionStorage)) {
   `nothing_landed` on submit, or `cancellation_not_landed`,
   `resume_not_landed` and `close_not_landed` on a confirm: the transaction may
   still land, so it says so and offers Check again, which sends nothing new.
+  `resume_undated`, on a resume made around the end of a free trial: Check again too.
+  `trial_over`, on one made after it: Subscribe again, which opens the checkout.
   `transaction_failed`: nothing was charged, and Try again. A code that says a
   payment did land (`earlier_subscription_running`, `subscription_remade`,
   `subscription_mismatch`): Mesub's reason and whom to contact, with no other

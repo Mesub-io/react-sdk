@@ -399,7 +399,7 @@ export interface Failure {
     // Leads to another wallet all the same, with nothing said of the money.
     back?: boolean;
     // The one primary action.
-    action: 'retry' | 'check' | 'close' | 'wallet';
+    action: 'retry' | 'check' | 'close' | 'wallet' | 'subscribe';
     // The wallet's icon where the wallet failed, the merchant's elsewhere.
     icon: 'wallet' | 'merchant';
 }
@@ -408,6 +408,7 @@ const PRIMARY: Record<Exclude<Failure['action'], 'close'>, string> = {
     retry: 'Try again',
     check: 'Check again',
     wallet: 'Use another wallet',
+    subscribe: 'Subscribe again',
 };
 
 export function failureScreen({

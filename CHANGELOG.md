@@ -80,6 +80,8 @@ those of Mesub-io/react-sdk.
   prepared (`network_unavailable`, `transaction_refused`, `already_subscribed`), or once
   Mesub says that a transaction it sent expired. Mesub's words are shown alone, and
   another wallet is offered over `already_subscribed` only.
+- The same when the checkout was settled meanwhile, paid from another tab maybe
+  (`not_awaiting_signature` as its transaction is asked for).
 - A customer with lifetime access is told so in their words.
 - `SubscribeButton` and `BuyButton` follow a change of `plan` or `offer`;
   `BuyButton` can be pressed again after the way back from the checkout.

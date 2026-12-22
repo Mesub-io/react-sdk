@@ -179,6 +179,22 @@ describe('a customer who may have paid already', () => {
         });
     });
 
+    it('is promised nothing when their other tab paid this checkout meanwhile', async () => {
+        const SETTLED = 'This subscription is not waiting for a signature.';
+        const { wallet } = await refusedAt(FRESH, () =>
+            refusal(409, 'not_awaiting_signature', SETTLED),
+        );
+        await heading('Cannot subscribe');
+
+        expect(screen.getByRole('alert').textContent).toBe(SETTLED);
+        expect(said()).not.toContain('Nothing was charged');
+        // Another wallet would pay a second time.
+        expect(new Set(buttons().filter((name) => name !== 'Subscribe'))).toEqual(
+            new Set(['Close']),
+        );
+        expect(wallet.signTransaction).not.toHaveBeenCalled();
+    });
+
     it('is told so at submit too, when they subscribed from another tab meanwhile', async () => {
         await refusedAt(SUBMIT, () => refusal(409, 'already_subscribed', HELD));
         await press('Sign and pay 2 USDC');

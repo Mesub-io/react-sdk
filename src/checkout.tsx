@@ -1021,15 +1021,20 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             safe: SAFE,
             onClose,
         });
-    } else if (loaded.name !== 'loaded') {
-        const held = sent.current;
-        screen = planScreen(
-            loaded,
-            titleId,
-            held?.lost ? checkoutWords(held.trial).pending : null,
-            loadPlan,
-            onClose,
-        );
+    } else if (loaded.name === 'loading') {
+        screen = loadingScreen(titleId);
+    } else if (loaded.name === 'failed') {
+        // Taken down since, maybe: what became of a send does not hang on it.
+        screen =
+            outcomeScreen({
+                view,
+                titleId,
+                logo: null,
+                chain,
+                checking,
+                onAct: act,
+                onClose,
+            }) ?? planFailedScreen(loaded.error, titleId, loadPlan, onClose);
     } else if (view.name === 'wallet') {
         screen = walletScreen({
             titleId,
@@ -1065,32 +1070,114 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     return <MesubDialog screen={screen} titleId={titleId} onClose={onClose} />;
 }
 
-/** While the plan loads, or when it could not be read. */
-function planScreen(
-    loaded: Exclude<PlanState, { name: 'loaded' }>,
-    titleId: string,
-    // The last payment for this plan has no outcome: said instead of "Nothing was charged.".
-    pending: string | null,
-    reload: () => void,
-    close: () => void,
-): DialogScreen {
-    if (loaded.name === 'loading') {
+function loadingScreen(titleId: string): DialogScreen {
+    return {
+        step: 'plan',
+        view: 'plan-loading',
+        body: (
+            <>
+                <Hero kind="wait" />
+                <h2 id={titleId}>Subscribe</h2>
+                <p data-mesub-notice="" role="status" aria-busy="true">
+                    Loading the plan
+                </p>
+            </>
+        ),
+    };
+}
+
+/**
+ * What became of what was sent, for as much as is known without the plan: on its way, failed or
+ * in doubt, and made. Null on any other view.
+ */
+function outcomeScreen({
+    view,
+    titleId,
+    logo,
+    chain,
+    checking,
+    onAct,
+    onBack,
+    onClose,
+}: {
+    view: View;
+    titleId: string;
+    logo: string | null;
+    chain: SolanaChain;
+    checking: boolean;
+    onAct(action: Failure['action'], signer: Signer | null): void;
+    onBack?: (() => void) | undefined;
+    onClose(): void;
+}): DialogScreen | null {
+    if (view.name === 'failed') {
+        const { failure, signer } = view;
+        return failureScreen({
+            failure,
+            titleId,
+            icon: failure.icon === 'wallet' ? signer?.wallet.icon : logo,
+            safe: SAFE,
+            pending: checkoutWords(view.trial).pending,
+            signature: view.signature,
+            chain,
+            busy: checking,
+            onAct: (action) => onAct(action, signer),
+            onBack,
+            backLabel: 'Use another wallet',
+        });
+    }
+    if (view.name === 'submitting') {
         return {
-            step: 'plan',
-            view: 'plan-loading',
+            step: 'confirming',
+            view: 'confirming',
             body: (
                 <>
-                    <Hero kind="wait" />
-                    <h2 id={titleId}>Subscribe</h2>
-                    <p data-mesub-notice="" role="status" aria-busy="true">
-                        Loading the plan
-                    </p>
+                    <Hero kind="wait" icon={logo} />
+                    <h2 id={titleId}>Confirming on Solana</h2>
+                    <p>This can take up to a minute.</p>
+                    {view.notice ? (
+                        <p data-mesub-notice="" role="status">
+                            {view.notice}
+                        </p>
+                    ) : null}
+                    {view.signature ? (
+                        <Explorer
+                            signature={view.signature}
+                            chain={chain}
+                            label="View transaction"
+                        />
+                    ) : null}
                 </>
             ),
         };
     }
-    const silent = unreachable(loaded.error);
-    const status = loaded.error instanceof MesubClientError ? loaded.error.status : null;
+    if (view.name === 'subscribed') {
+        const words = checkoutWords(view.subscription.status === 'trialing' ? 1 : 0);
+        return {
+            step: 'subscribed',
+            view: 'subscribed',
+            body: (
+                <>
+                    <Hero kind="check" />
+                    <h2 id={titleId}>{words.done}</h2>
+                    <button type="button" data-mesub-done="" onClick={onClose}>
+                        Done
+                    </button>
+                </>
+            ),
+        };
+    }
+    return null;
+}
+
+/** The plan could not be read. */
+function planFailedScreen(
+    error: unknown,
+    titleId: string,
+    reload: () => void,
+    close: () => void,
+): DialogScreen {
+    const silent = unreachable(error);
+    const status = error instanceof MesubClientError ? error.status : null;
     // Only for now: a limit, or the server or Mesub down. Read again rather than called missing.
     const again = silent || status === 429 || (status !== null && status >= 500);
     return {
@@ -1107,11 +1194,9 @@ function planScreen(
                           : 'Could not read this plan'}
                 </h2>
                 <p role="alert" data-mesub-error="">
-                    {loaded.error instanceof MesubClientError
-                        ? loaded.error.message
-                        : 'Something went wrong.'}
+                    {error instanceof MesubClientError ? error.message : 'Something went wrong.'}
                 </p>
-                <p data-mesub-funds={pending ? 'pending' : 'safe'}>{pending ?? SAFE}</p>
+                <p data-mesub-funds="safe">{SAFE}</p>
                 {again ? (
                     <button type="button" data-mesub-submit="" onClick={reload}>
                         Try again
@@ -1176,21 +1261,17 @@ function stageScreen(props: {
         />
     );
 
-    if (view.name === 'failed') {
-        const { failure, signer } = view;
-        return failureScreen({
-            failure,
+    if (view.name === 'failed' || view.name === 'submitting') {
+        return outcomeScreen({
+            view,
             titleId,
-            icon: failure.icon === 'wallet' ? signer?.wallet.icon : plan.logo_url,
-            safe: SAFE,
-            pending: words.pending,
-            signature: view.signature,
+            logo: plan.logo_url,
             chain,
-            busy: props.checking,
-            onAct: (action) => props.onAct(action, signer),
+            checking: props.checking,
+            onAct: props.onAct,
             onBack: props.onWallets,
-            backLabel: 'Use another wallet',
-        });
+            onClose: props.onClose,
+        })!;
     }
 
     if (view.name === 'blocked') {
@@ -1288,32 +1369,6 @@ function stageScreen(props: {
                     <button type="button" data-mesub-cancel="" onClick={props.onClose}>
                         Cancel
                     </button>
-                </>
-            ),
-        };
-    }
-
-    if (view.name === 'submitting') {
-        return {
-            step: 'confirming',
-            view: 'confirming',
-            body: (
-                <>
-                    <Hero kind="wait" icon={plan.logo_url} />
-                    <h2 id={titleId}>Confirming on Solana</h2>
-                    <p>This can take up to a minute.</p>
-                    {view.notice ? (
-                        <p data-mesub-notice="" role="status">
-                            {view.notice}
-                        </p>
-                    ) : null}
-                    {view.signature ? (
-                        <Explorer
-                            signature={view.signature}
-                            chain={chain}
-                            label="View transaction"
-                        />
-                    ) : null}
                 </>
             ),
         };

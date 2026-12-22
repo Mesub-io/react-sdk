@@ -431,6 +431,22 @@ describe('every way out of the window, and back', () => {
         expect(said()).not.toContain('Nothing was charged');
     });
 
+    it('is checked all the same when the plan was taken down', async () => {
+        let listed = true;
+        const site = mount(down, {
+            'GET /plans/pro': () =>
+                listed ? json(200, plan) : refusal(404, 'plan_not_found', 'No such plan.'),
+        });
+        await pay();
+        await heading('Still confirming');
+        await close();
+        listed = false;
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+    });
+
     it('is another customer’s once Mesub knows none of theirs, long after', async () => {
         const site = mount(down);
         await pay();

@@ -119,6 +119,12 @@ describe('a customer who may have paid already', () => {
         screen
             .getAllByRole('button')
             .map((button) => button.textContent || button.getAttribute('aria-label'));
+    const expiredOnChain = () =>
+        json(201, {
+            subscription: subscription({ status: 'pending', access: false }),
+            reason: 'The transaction expired before it landed.',
+            reason_code: 'transaction_expired',
+        });
 
     /** Refused as the checkout is made, or as its transaction is built once the terms are signed. */
     async function refusedAt(route: string, answer: Handler) {
@@ -181,6 +187,49 @@ describe('a customer who may have paid already', () => {
         expect(screen.getByRole('alert').textContent).toBe(HELD);
         expect(said()).not.toContain('Nothing was charged');
         expect(buttons()).toContain('Use another wallet');
+    });
+
+    it('is asked for a new approval with no word on the money once a sent one is said expired', async () => {
+        const { wallet } = mount({ [SUBMIT]: expiredOnChain });
+        await toReview();
+        // The next one waits in the wallet, its notice on screen.
+        wallet.signTransaction
+            .mockImplementationOnce(wallet.signTransaction.getMockImplementation()!)
+            .mockImplementationOnce(() => new Promise(() => undefined));
+        await press('Sign and pay 2 USDC');
+        await screen.findByText('The transaction expired before it landed: approve this one.');
+
+        expect(said()).not.toContain('Nothing was charged');
+    });
+
+    it('is not sent to another wallet when it is said expired twice', async () => {
+        mount({ [SUBMIT]: expiredOnChain });
+        await toReview();
+        await press('Sign and pay 2 USDC');
+        await heading('Transaction expired');
+
+        expect(screen.getByRole('alert').textContent).toBe(
+            'The transaction expired again before it landed. Try again in a moment.',
+        );
+        expect(said()).not.toContain('Nothing was charged');
+        expect(buttons()).toContain('Try again');
+        expect(buttons()).not.toContain('Use another wallet');
+    });
+
+    it('is promised nothing when the one that replaces it is refused', async () => {
+        let sent = 0;
+        mount({
+            [SUBMIT]: (body) =>
+                ++sent === 1
+                    ? expiredOnChain()
+                    : refusal(409, 'transaction_refused', `Refused ${String(Boolean(body))}.`),
+        });
+        await toReview();
+        await press('Sign and pay 2 USDC');
+        await heading('Could not subscribe');
+
+        expect(said()).not.toContain('Nothing was charged');
+        expect(buttons()).not.toContain('Use another wallet');
     });
 });
 

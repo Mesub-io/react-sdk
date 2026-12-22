@@ -154,8 +154,9 @@ dialog, from the plan to the receipt:
    server (`mesub.access`, webhooks), never from this callback alone.
    A transaction that expired before it was sent (`transaction_expired`, as an
    error code or as the submit's `reason_code`) is replaced once, for the same
-   subscription, and signed again; a second expiry in a row stops with "Nothing
-   was charged." One the wallet held past its `transaction_expires_at` is
+   subscription, and signed again; a second expiry in a row stops there. "Nothing
+   was charged." is said of the error code only: with the `reason_code` it was sent,
+   and a node behind says as much of one that landed. One the wallet held past its `transaction_expires_at` is
    replaced the same way before it is submitted, the time left counted on your
    server's clock (its `Date` header) when the browser can read it.
 

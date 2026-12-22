@@ -423,7 +423,9 @@ describe('every way out of the window, and back', () => {
         await press('Check again');
 
         await heading('Transaction expired');
-        expect(said()).toContain('Nothing was charged.');
+        // It was sent: a node behind says as much of one that landed.
+        expect(said()).not.toContain('Nothing was charged');
+        expect(screen.queryByRole('button', { name: 'Use another wallet' })).toBeNull();
         await press('Try again');
         await heading('Connect a wallet');
     });

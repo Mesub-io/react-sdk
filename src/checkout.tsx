@@ -168,6 +168,10 @@ const EXPIRED =
     'The transaction expired before it was sent. Nothing was charged: approve this one.';
 const EXPIRED_TERMS =
     'The transaction expired before it was sent, and its terms with it. Nothing was charged: check these.';
+/** The same once it was sent: Mesub did not find it on Solana, which a node behind says too. */
+const NOT_LANDED = 'The transaction expired before it landed: approve this one.';
+const NOT_LANDED_TERMS =
+    'The transaction expired before it landed, and its terms with it: check these.';
 const CLOSED = 'Your old subscription is closed. Check the terms, then subscribe.';
 
 const STATES: Partial<Record<View['name'], SubscribeState>> = {
@@ -394,6 +398,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     const self = useRef({});
     // Transactions that expired at submit, in a row: the first is replaced, the second stops.
     const expiries = useRef(0);
+    // Mesub said that a transaction it sent never landed: a node behind says so of one that did.
+    const sentOnce = useRef(false);
     // Fresh terms read as expired: this clock is ahead. Mesub alone judges them then, as it does anyway.
     const wrongClock = useRef(false);
     const latest = useRef({ onState, onSubscribed, onChanged });
@@ -440,7 +446,11 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     ) {
         setView({
             name: 'failed',
-            failure,
+            // Nothing is promised on the money any more, nor another wallet offered.
+            failure:
+                sentOnce.current && failure.moved === 'safe'
+                    ? { ...failure, moved: null }
+                    : failure,
             signer,
             signature,
             trial,
@@ -749,6 +759,9 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     // Its blockhash died before Mesub sent it: a new transaction for the same subscription, never a new one.
     async function renew(handed: Sent, current: () => boolean) {
         const { id, signer, single, trial } = handed;
+        const [notice, noticeTerms, when] = sentOnce.current
+            ? [NOT_LANDED, NOT_LANDED_TERMS, 'before it landed']
+            : [EXPIRED, EXPIRED_TERMS, 'before it could be sent'];
         const stop = (message: string) =>
             fail(
                 {
@@ -763,15 +776,15 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             );
         // The page was reloaded since: no wallet at hand to sign another one with.
         if (!signer) {
-            stop('The transaction expired before it could be sent.');
+            stop(`The transaction expired ${when}.`);
             return;
         }
         if (++expiries.current > 1) {
-            stop('The transaction expired again before it could be sent. Try again in a moment.');
+            stop(`The transaction expired again ${when}. Try again in a moment.`);
             return;
         }
 
-        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice: EXPIRED });
+        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice });
         let latest;
         try {
             latest = await fresh(id);
@@ -782,14 +795,14 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         if (!current()) return;
         // An older server builds one with a new checkout only: asked for, not started here.
         if (!latest) {
-            stop('The transaction expired before it could be sent.');
+            stop(`The transaction expired ${when}.`);
             return;
         }
         if (latest.terms.message !== handed.terms) {
-            setView({ name: 'review', signer, prepared: latest, notice: EXPIRED_TERMS });
+            setView({ name: 'review', signer, prepared: latest, notice: noticeTerms });
             return;
         }
-        await pay(signer, latest, handed.signed.terms_signature, single, trial, EXPIRED);
+        await pay(signer, latest, handed.signed.terms_signature, single, trial, notice);
     }
 
     // Also "Check again": Mesub recognises what it already co-signed and answers from the chain.
@@ -865,6 +878,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         if (!current()) return;
         // Not a failed payment: its blockhash ran out before it landed, and it never will.
         if (code === 'transaction_expired') {
+            sentOnce.current = true;
             await renew(handed, current);
             return;
         }

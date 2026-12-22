@@ -116,7 +116,6 @@ describe('a submit that got no answer, then one that says nothing of it', () => 
         ["a 403 of the site's own", () => refusal(403, 'forbidden', 'No.')],
         ['a 403 page', () => html(403)],
         ['a 404 page', () => html(404)],
-        ['a 404 of Mesub', () => refusal(404, 'subscription_not_found', 'No such subscription.')],
         ['a 409 about something else', () => refusal(409, 'already_subscribed', 'Already.')],
         ['a 409 with no code', () => html(409)],
         // Said of this request: an earlier one may have been let through, and be landing.
@@ -319,6 +318,25 @@ describe('every way out of the window, and back', () => {
         expect(await screen.findByRole('button', { name: 'Subscribed' })).toBeTruthy();
     });
 
+    it('tells the page when it is opened again, and closed before anything is known', async () => {
+        let answer!: (response: Response) => void;
+        let read!: (response: Response) => void;
+        const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {
+            [READ]: () => new Promise<Response>((resolve) => (read = resolve)),
+        });
+        await pay();
+        await heading('Confirming on Solana');
+        await close();
+        await open();
+        await waitFor(() => expect(read).toBeTruthy());
+        await close();
+        await act(async () => read(json(200, { subscription: subscription() })));
+        await act(async () => answer(paid()));
+
+        await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
+        expect(await screen.findByRole('button', { name: 'Subscribed' })).toBeTruthy();
+    });
+
     it('tells once under StrictMode too', async () => {
         let answer!: (response: Response) => void;
         const site = mount(() => new Promise<Response>((resolve) => (answer = resolve)), {}, true);
@@ -447,19 +465,16 @@ describe('every way out of the window, and back', () => {
         await found(site);
     });
 
-    it('is another customer’s once Mesub knows none of theirs, long after', async () => {
+    it('is forgotten when the page clears the storage, as its customer signs out', async () => {
         const site = mount(down);
         await pay();
         await heading('Still confirming');
         await close();
-        site.answers(() => refusal(404, 'subscription_not_found', 'No such subscription.'));
-        await open();
-        const later = Date.now() + 11 * 60_000;
-        vi.spyOn(Date, 'now').mockReturnValue(later);
-        await press('Check again');
+        sessionStorage.clear();
 
+        await open();
         expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
-        vi.mocked(Date.now).mockRestore();
+        expect(site.submits()).toHaveLength(1);
     });
 });
 
@@ -513,6 +528,62 @@ describe('two tabs on the same plan', () => {
         inDoubt();
         expect(landed).toHaveLength(1);
         await found(site, 2);
+    });
+});
+
+describe('another customer on the same tab', () => {
+    const notTheirs: Handler = () =>
+        refusal(404, 'subscription_not_found', 'No such subscription.');
+
+    it('sees nothing of it, and is not kept from subscribing; its own customer finds it', async () => {
+        let read = notTheirs;
+        const site = mount(down, { [READ]: () => read(null) });
+        await pay();
+        await heading('Still confirming');
+        await close();
+        // Everything said from here on, in passing included.
+        const texts: string[] = [];
+        const watch = new MutationObserver(() => texts.push(document.body.innerHTML));
+        watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+        await open();
+        expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
+        watch.disconnect();
+        expect(texts.join()).not.toMatch(/last payment|View transaction|Confirming on Solana/);
+        await close();
+
+        read = () => json(200, { subscription: subscription({ status: 'pending' }) });
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+    });
+
+    it('is told whose it is when they check it from a window left open', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.answers(notTheirs);
+        await press('Check again');
+
+        await heading('Made from another account');
+        expect(said()).toContain(
+            'This checkout was made from another account on this site. Sign in with that account to check it.',
+        );
+        expect(said()).not.toContain('Nothing was charged');
+        expect(screen.queryByRole('link', { name: 'View transaction' })).toBeNull();
+        expect(screen.queryByRole('button', { name: /Try again|another wallet|Back/ })).toBeNull();
+    });
+
+    it('shows no transaction while nobody can say whose it is', async () => {
+        mount(down, { [READ]: () => refusal(401, 'unauthenticated', 'Sign in first.') });
+        await pay();
+        await heading('Still confirming');
+        expect(screen.getByRole('link', { name: 'View transaction' })).toBeTruthy();
+        await close();
+        await open();
+        await heading('Still confirming');
+        inDoubt();
+        expect(screen.queryByRole('link', { name: 'View transaction' })).toBeNull();
     });
 });
 

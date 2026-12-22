@@ -18,9 +18,7 @@ export interface Sent {
     trial: number;
     // The message `terms_signature` is over: other terms need another signature.
     terms: string;
-    // When it was first sent, on this clock.
-    at: number;
-    // And last.
+    // When it was last sent, on this clock.
     asked: number;
     // When Mesub first said its terms are too old, after a send that got no answer.
     termsOver?: number | undefined;
@@ -34,6 +32,10 @@ export interface Sent {
     owner: object | null;
     // The merchant's page was told it is subscribed: once, whoever waits.
     told: boolean;
+    // Known to be of whoever is signed in now: another customer never sees its transaction.
+    theirs: boolean;
+    // It is in the tab's storage too: taken out of there by the page, it is forgotten here.
+    stored: boolean;
 }
 
 /**
@@ -42,7 +44,7 @@ export interface Sent {
  * site or changing the plan forgets the window, never a payment that may have
  * landed. Kept for the tab too, so a reload does not open the way to a second
  * one. What is stored was signed for this one subscription and already sent:
- * Mesub answers it, sent again, from what became of it.
+ * Mesub answers it, sent again, from what became of it. One per plan: the last.
  */
 const sends = new Map<string, Sent>();
 const PREFIX = 'mesub:sent:';
@@ -52,10 +54,14 @@ export const placeOf = (endpoint: string, plan: string) => `${endpoint}\n${plan}
 export function keepSend(place: string, sent: Sent): void {
     sends.set(place, sent);
     try {
-        const { signer: _, answer: __, owner: ___, told: ____, ...stored } = sent;
-        sessionStorage.setItem(PREFIX + place, JSON.stringify(stored));
+        const { id, signed, payer, signature, cancelUrl, single, trial, terms } = sent;
+        const { asked, termsOver } = sent;
+        const kept = { id, signed, payer, signature, cancelUrl, single, trial, terms };
+        sessionStorage.setItem(PREFIX + place, JSON.stringify({ ...kept, asked, termsOver }));
+        sent.stored = true;
     } catch {
         // Storage refused: kept as long as the page is.
+        sent.stored = false;
     }
 }
 
@@ -74,9 +80,15 @@ export function dropSend(place: string, sent: Sent): void {
 /** The send of that plan still without an outcome, or null. */
 export function heldSend(place: string): Sent | null {
     const held = sends.get(place);
-    if (held) return held;
     try {
-        const stored: unknown = JSON.parse(sessionStorage.getItem(PREFIX + place) ?? 'null');
+        const text = sessionStorage.getItem(PREFIX + place);
+        // Cleared by the page, as its customer signed out.
+        if (held?.stored && text === null) {
+            sends.delete(place);
+            return null;
+        }
+        if (held) return held;
+        const stored: unknown = JSON.parse(text ?? 'null');
         if (!isStored(stored)) return null;
         // A reload cut its request: nobody knows what it was answered.
         const sent = {
@@ -86,21 +98,26 @@ export function heldSend(place: string): Sent | null {
             answer: null,
             owner: null,
             told: false,
+            theirs: false,
+            stored: true,
         };
         sends.set(place, sent);
         return sent;
     } catch {
-        return null;
+        return held ?? null;
     }
 }
 
-function isStored(value: unknown): value is Omit<Sent, 'signer' | 'answer' | 'owner' | 'told'> {
+type Stored = Omit<Sent, 'lost' | 'signer' | 'answer' | 'owner' | 'told' | 'theirs' | 'stored'>;
+
+function isStored(value: unknown): value is Stored {
     if (typeof value !== 'object' || value === null) return false;
-    const { id, signed, terms, payer } = value as Partial<Sent>;
+    const { id, signed, terms, payer, asked } = value as Partial<Sent>;
     return (
         typeof id === 'string' &&
         typeof terms === 'string' &&
         typeof payer === 'string' &&
+        typeof asked === 'number' &&
         typeof signed?.transaction === 'string' &&
         typeof signed.terms_signature === 'string'
     );
@@ -186,19 +203,8 @@ export function sendSaid(status: MesubSubscriptionStatus): 'made' | 'never' | 'f
     return status === 'failed' ? 'failed' : 'unknown';
 }
 
-/** Past this, a subscription this customer does not hold is another customer's, on the same tab. */
-const ANOTHERS_AFTER_MS = 10 * 60_000;
-
-/**
- * Whether that send was another customer's: Mesub knows no such subscription
- * of whoever is signed in now, long after its terms could still be used. Before
- * that, it is said as unknown: a session can end on somebody else.
- */
-export function anothers(error: unknown, sent: Sent, now = Date.now()): boolean {
-    return (
-        error instanceof MesubClientError &&
-        error.status === 404 &&
-        error.code === 'subscription_not_found' &&
-        now - sent.at > ANOTHERS_AFTER_MS
-    );
-}
+/** Mesub knows no such subscription of whoever is signed in now: another customer made that send. */
+export const anothers = (error: unknown): boolean =>
+    error instanceof MesubClientError &&
+    error.status === 404 &&
+    error.code === 'subscription_not_found';

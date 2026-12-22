@@ -95,6 +95,8 @@ type PlanState =
 /** Where the checkout is. Everything after the wallet carries who signs. */
 type View =
     | { name: 'plan' }
+    // Asking whose the send without an outcome is, before anything of it is shown.
+    | { name: 'reopening' }
     | { name: 'wallet'; pick: WalletView }
     | { name: 'preparing'; signer: Signer }
     | { name: 'review'; signer: Signer; prepared: PreparedSubscription; notice: string | null }
@@ -394,13 +396,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         loadPlan();
         // The last send of this plan has no outcome yet: known first, nothing new is signed before.
         const before = heldSend(place);
-        if (before) {
-            sent.current = before;
-            before.lost = true;
-            // Still on its way: the same answer is waited for. Else sent again on a click only.
-            if (before.answer) void submit();
-            else pending(before, 'Still confirming', checkoutWords(before.trial).before);
-        }
+        if (before) void reopen(before);
         return () => {
             alive.current = false;
         };
@@ -424,6 +420,36 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         });
     }
 
+    /**
+     * Opened on a send without an outcome. Another customer may have signed in on this tab since:
+     * the subscription is read first, and what is not theirs is neither shown nor in their way.
+     * It stays kept for the one who made it.
+     */
+    async function reopen(before: Sent) {
+        const current = begin();
+        // This window speaks for it from now on, whatever comes while it reads.
+        before.owner = self.current;
+        before.lost = true;
+        before.theirs = false;
+        setView({ name: 'reopening' });
+        const whose = await api.subscription(before.id).then(
+            () => 'theirs',
+            (error: unknown) => (anothers(error) ? 'another' : 'unknown'),
+        );
+        // Another window speaks for it since, or this one began something else.
+        if (before.owner !== self.current || (alive.current && !current())) return;
+        if (whose === 'another') {
+            if (current()) toPlan();
+            return;
+        }
+        before.theirs = whose === 'theirs';
+        sent.current = before;
+        // Still on its way: the same answer is waited for, and told even once closed. Else sent
+        // again on a click only.
+        if (before.answer) void submit();
+        else if (current()) pending(before, 'Still confirming', checkoutWords(before.trial).before);
+    }
+
     /** It may still land, or did: checked again, never replaced nor paid from another wallet. */
     function pending(held: Sent, title: string, message: string) {
         held.lost = true;
@@ -438,11 +464,14 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 icon: 'merchant',
             },
             held.signer,
-            held.signature,
+            linkOf(held),
             undefined,
             held.trial,
         );
     }
+
+    /** The transaction to link to, once it is known to be of who looks at it. */
+    const linkOf = (held: Sent) => (held.theirs ? held.signature : null);
 
     /** Whom to contact: the plan's own project, once it is read. */
     const merchantName = () =>
@@ -644,12 +673,13 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             single,
             trial,
             terms: held.terms.message,
-            at: Date.now(),
             asked: Date.now(),
             lost: false,
             answer: null,
             owner: null,
             told: false,
+            theirs: true,
+            stored: false,
         };
         // The wallet's window stayed open past the transaction's life: replaced, never sent dead.
         // Once: when this clock calls the next one dead too, the clock may be wrong. Mesub says it.
@@ -717,7 +747,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         if (!handed.answer) handed.asked = Date.now();
         // Kept before it leaves: whatever happens to this window, it may be paid.
         keepSend(place, handed);
-        setView({ name: 'submitting', signature: handed.signature });
+        setView({ name: 'submitting', signature: linkOf(handed) });
         let settled;
         try {
             handed.answer ??= api.submit(handed.id, handed.signed).finally(() => {
@@ -879,7 +909,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             if (!again && busy <= BUSY_WAIT_MAX_S) {
                 setView({
                     name: 'submitting',
-                    signature: handed.signature,
+                    signature: linkOf(handed),
                     notice: `Busy right now: sending again in ${seconds(busy)}.`,
                 });
                 await new Promise((resolve) => setTimeout(resolve, busy * 1000));
@@ -921,11 +951,25 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             }
             return;
         }
-        // Somebody else signed in on this tab since: this customer starts from the plan.
-        if (handed.lost && anothers(error, handed)) {
-            dropSend(place, handed);
-            sent.current = null;
-            if (current()) toPlan();
+        // Somebody else signed in on this tab since. Kept for the one who made it; opened again,
+        // the window starts from the plan.
+        if (handed.lost && anothers(error)) {
+            handed.theirs = false;
+            keepSend(place, handed);
+            if (current()) {
+                fail(
+                    {
+                        step: 'confirming',
+                        title: 'Made from another account',
+                        message:
+                            'This checkout was made from another account on this site. Sign in with that account to check it.',
+                        moved: null,
+                        action: 'close',
+                        icon: 'merchant',
+                    },
+                    null,
+                );
+            }
             return;
         }
         // No word on what became of it: Mesub may have sent it.
@@ -1021,7 +1065,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             safe: SAFE,
             onClose,
         });
-    } else if (loaded.name === 'loading') {
+    } else if (loaded.name === 'loading' || view.name === 'reopening') {
         screen = loadingScreen(titleId);
     } else if (loaded.name === 'failed') {
         // Taken down since, maybe: what became of a send does not hang on it.
@@ -1212,7 +1256,10 @@ function planFailedScreen(
 }
 
 function stageScreen(props: {
-    view: Exclude<View, { name: 'wallet' } | { name: 'signed-out' } | { name: 'managing' }>;
+    view: Exclude<
+        View,
+        { name: 'wallet' } | { name: 'signed-out' } | { name: 'managing' } | { name: 'reopening' }
+    >;
     plan: MesubPlan;
     chain: SolanaChain;
     manageUrl: string | null | undefined;

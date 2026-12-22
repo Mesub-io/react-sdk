@@ -107,6 +107,8 @@
 /* ---------------------------------------------------------------- dialog */
 
 [data-mesub-dialog] {
+  /* inherited from body, which a window of the page's own (Radix, shadcn/ui) turns off */
+  pointer-events: auto;
   box-sizing: border-box;
   inline-size: min(400px, calc(100vw - 32px));
   max-inline-size: none;
@@ -1988,6 +1990,13 @@
 [data-mesub-summary] + [data-mesub-terms] {
   margin-block-start: -16px;
   border-block-start: 0;
+}
+/* what the transaction ends besides: read before the button, not found behind a toggle */
+[data-mesub-notice][data-mesub-ends-others] {
+  padding: 8px 12px;
+  background: var(--_warning-soft);
+  color: var(--_warning-text);
+  text-align: start;
 }
 /* the last line of the review, right above the button */
 [data-mesub-footnote] {

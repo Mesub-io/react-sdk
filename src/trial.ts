@@ -31,9 +31,28 @@ export function firstChargeAt(terms: string, days: number, now = Date.now()): st
     const line = termsLines(terms).find(
         ({ label }) => label === 'First charge' || label === 'Single charge',
     );
-    const said = /\bon (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC\b/.exec(line?.value ?? '');
+    const at = instantIn(line?.value, 'on');
+    return new Date(at ?? now + days * DAY_MS).toISOString();
+}
+
+/** The instant a term names after that word, `2026-12-23 22:28 UTC`. Null when it names none. */
+function instantIn(value: string | undefined, after: 'on' | 'from'): number | null {
+    const said = new RegExp(`\\b${after} (\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}) UTC\\b`).exec(
+        value ?? '',
+    );
     const at = said ? Date.parse(`${said[1]}T${said[2]}:00Z`) : Number.NaN;
-    return new Date(Number.isNaN(at) ? now + days * DAY_MS : at).toISOString();
+    return Number.isNaN(at) ? null : at;
+}
+
+/**
+ * When the second charge comes. A return keeps its billing period: its terms
+ * name the date, `Then: 10 USDC every 30 days from 2026-12-23 22:28 UTC`. From
+ * terms that name none, one period from now.
+ */
+export function nextChargeAt(terms: string, hours: number, now = Date.now()): string {
+    const line = termsLines(terms).find(({ label }) => label === 'Then');
+    const at = instantIn(line?.value, 'from');
+    return new Date(at ?? now + hours * 3_600_000).toISOString();
 }
 
 type Row = Pick<MesubSubscription, 'trial_ends_at' | 'current_period_start'>;
@@ -168,7 +187,7 @@ export const TRIAL = {
     cancelledLate: (access: boolean) =>
         access
             ? 'Your free trial has ended.'
-            : 'Your free trial has ended, and your access with it.',
+            : 'Your free trial has ended, and this subscription gives no access.',
     resuming: (until: string | null, planEnds: boolean) =>
         !until
             ? 'Your free trial goes on, with the first charge when it ends.'
@@ -236,7 +255,7 @@ export interface CheckoutRefusal {
 }
 
 /**
- * The refusals only the merchant can lift, in the subscriber's words: they
+ * The refusals Mesub words for the merchant, in the subscriber's words: they
  * cannot update a package, pick another length, nor reopen what the merchant
  * stopped (`stopped_by_merchant`, trial or not). Null for any other
  * code. Mesub's words, for the developer, stay on the error.
@@ -262,6 +281,12 @@ export function checkoutRefusal(code: string | null, merchant: string): Checkout
                 message: STOPPED.refused(merchant),
                 broken: false,
             };
+        case 'lifetime_access_held':
+            return {
+                title: 'Cannot subscribe',
+                message: 'You already have lifetime access. There is nothing to subscribe to.',
+                broken: false,
+            };
         default:
             return null;
     }
@@ -280,7 +305,14 @@ export interface CheckoutWords {
     /** The money line, while it may still land. */
     pending: string;
     notLanded: string;
+    /** It landed, and Mesub could not read yet when: a trial's dates start there. */
+    unverified: string;
     noAnswer: string;
+    /** Opened again while the last send has no outcome: checked before anything new is signed. */
+    before: string;
+    /** It landed, and is not the subscription asked for: the title, and whom to see first. */
+    odd: string;
+    contact(merchant: string): string;
     busy(wait: string): string;
     /** Settled, and nothing landed. */
     failed: string;
@@ -304,8 +336,13 @@ const PAID: CheckoutWords = {
     pending: 'Payment may be pending.',
     notLanded:
         'The transaction has not landed yet. Wait a moment, then check again: nothing is paid twice.',
+    unverified:
+        'The transaction is on Solana, and Mesub is still checking it. Wait a moment, then check again: nothing is paid twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: nothing is paid twice.',
+    before: 'Your last payment for this plan got no answer. Check what became of it before you pay again.',
+    odd: 'Something went wrong after the payment',
+    contact: (merchant) => `Contact ${merchant} before you pay again.`,
     busy: (wait) =>
         `Too many payments are being sent at once. Wait ${wait}, then check again: the same payment is sent, never a second one.`,
     failed: 'Payment did not go through',
@@ -327,8 +364,13 @@ const FREE = (days: number): CheckoutWords => ({
     pending: 'Your free trial may still start.',
     notLanded:
         'The transaction has not landed yet. Wait a moment, then check again: you are never subscribed twice.',
+    unverified:
+        'Your free trial is on Solana, and Mesub is still checking when it started. Wait a moment, then check again: you are never subscribed twice.',
     noAnswer:
         'No answer yet on what became of the transaction. Wait a minute, then check again: you are never subscribed twice.',
+    before: 'Your last try to start this free trial got no answer. Check what became of it before you start again.',
+    odd: 'Something went wrong with your free trial',
+    contact: (merchant) => `Contact ${merchant} before you start again.`,
     busy: (wait) =>
         `Too many requests are being sent at once. Wait ${wait}, then check again: the same transaction is sent, never a second one.`,
     failed: 'Your free trial did not start',

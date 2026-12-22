@@ -1344,6 +1344,7 @@ describe('submit', () => {
             overrides: {
                 'POST /subscriptions/sub_1/submit': () =>
                     new Promise<Response>((resolve) => (answer = resolve)),
+                'GET /subscriptions/sub_1': () => json(200, { subscription: subscription() }),
             },
         });
 
@@ -1680,6 +1681,16 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(bodies(fetch, 'POST /subscriptions')).toHaveLength(1);
     });
 
+    /** Submit settled nothing, for that `reason_code`, in a sentence the widget never reads. */
+    const unsettled =
+        (code: string, status: 'pending' | 'failed' = 'pending') =>
+        () =>
+            json(201, {
+                subscription: subscription({ status, access: false }),
+                reason: 'Reworded any day.',
+                reason_code: code,
+            });
+
     it('replaces one that expired while its outcome was unknown, on Check again', async () => {
         const { fetch, wallet } = setup({
             overrides: {
@@ -1689,7 +1700,9 @@ describe('a fresh transaction, once the terms are signed', () => {
                 ),
                 [SUBMIT]: inTurn(
                     () => refusal(502, 'unavailable', 'Mesub did not answer.'),
+                    // Mesub co-signed it only then, too late; sent again, it answers from the chain.
                     expiredAtSubmit,
+                    unsettled('transaction_expired'),
                     () => json(201, { subscription: subscription() }),
                 ),
             },
@@ -1706,14 +1719,6 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(wallet.signMessage).toHaveBeenCalledTimes(1);
         expect(bodies(fetch, 'POST /subscriptions')).toHaveLength(1);
     });
-
-    /** Submit settled nothing, for that `reason_code`, in a sentence the widget never reads. */
-    const unsettled = (code: string) => () =>
-        json(201, {
-            subscription: subscription({ status: 'pending', access: false }),
-            reason: 'Reworded any day.',
-            reason_code: code,
-        });
 
     it('replaces a transaction whose reason_code says it expired: no failed payment', async () => {
         const { fetch, wallet, onSubscribed } = setup({
@@ -1769,8 +1774,8 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(bodies(fetch, FRESH)).toHaveLength(1);
     });
 
-    it("shows Mesub's sentence for a code it does not know", async () => {
-        setup({ overrides: { [SUBMIT]: unsettled('subscription_mismatch') } });
+    it("shows Mesub's sentence for a code it does not know, and promises nothing on the money", async () => {
+        setup({ overrides: { [SUBMIT]: unsettled('named_later', 'failed') } });
 
         const dialog = await toReview();
         sign();
@@ -1779,7 +1784,56 @@ describe('a fresh transaction, once the terms are signed', () => {
             await within(dialog).findByRole('heading', { name: 'Payment did not go through' }),
         ).toBeTruthy();
         expect(within(dialog).getByRole('alert').textContent).toBe('Reworded any day.');
+        expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
     });
+
+    it.each(['trial_unverified', 'named_later'])(
+        'checks one still pending, never starts another: %s',
+        async (code) => {
+            const { wallet } = setup({ overrides: { [SUBMIT]: unsettled(code) } });
+
+            const dialog = await toReview();
+            sign();
+
+            await within(dialog).findByRole('heading', { name: 'Still confirming' });
+            expect(within(dialog).getByText('Payment may be pending.')).toBeTruthy();
+            expect(within(dialog).queryByRole('button', { name: /Try again|another/ })).toBeNull();
+            fireEvent.click(within(dialog).getByRole('button', { name: 'Check again' }));
+            await within(dialog).findByRole('heading', { name: 'Still confirming' });
+            expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+        },
+    );
+
+    it('says nothing was charged when it failed on chain', async () => {
+        setup({ overrides: { [SUBMIT]: unsettled('transaction_failed') } });
+
+        const dialog = await toReview();
+        sign();
+
+        await within(dialog).findByRole('heading', { name: 'Payment did not go through' });
+        expect(within(dialog).getByText('Nothing was charged.')).toBeTruthy();
+    });
+
+    it.each(['earlier_subscription_running', 'subscription_remade', 'subscription_mismatch'])(
+        'offers no other try on a payment that did land: %s',
+        async (code) => {
+            setup({ overrides: { [SUBMIT]: unsettled(code) } });
+
+            const dialog = await toReview();
+            sign();
+
+            await within(dialog).findByRole('heading', {
+                name: 'Something went wrong after the payment',
+            });
+            expect(within(dialog).getByRole('alert').textContent).toBe(
+                'Reworded any day. Contact Fraise before you pay again.',
+            );
+            expect(within(dialog).queryByText('Nothing was charged.')).toBeNull();
+            expect(
+                within(dialog).queryByRole('button', { name: /Try again|wallet|Back/ }),
+            ).toBeNull();
+        },
+    );
 });
 
 describe('transaction_expires_at: a transaction replaced before it dies', () => {

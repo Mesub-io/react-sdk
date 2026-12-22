@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from 'react';
 import type { MesubApi } from './api';
 import type { MesubAction, MesubPlan, MesubSubscription } from './types';
 import type { SolanaChain } from './wallet';
@@ -23,6 +23,11 @@ export interface ManageRequest {
 /** What the provider hands to the hooks and the dialogs. Not part of the public API. */
 export interface MesubInternal {
     api: MesubApi;
+    // The one on screen when an answer comes in, for what outlives its window: a new one may be
+    // another customer's, and null, once the provider is gone, is nobody's.
+    live: RefObject<MesubApi | null>;
+    // Where the merchant's routes are: what a send without an outcome is kept under.
+    endpoint: string;
     chain: SolanaChain;
     // Set on the widget as data-mesub-theme; undefined leaves it to an ancestor.
     theme: MesubTheme | undefined;
@@ -50,4 +55,27 @@ export function useMesubInternal(): MesubInternal {
     const value = useContext(MesubContext);
     if (!value) throw new Error('@mesub/react must be used inside <MesubProvider>');
     return value;
+}
+
+/**
+ * Whether an api is still the one on screen. A new one may be another customer's: what the one
+ * before answers late shows nothing and plans nothing, nor does it once the component is gone.
+ */
+export function useCurrentApi(): (api: MesubApi) => boolean {
+    const { api } = useMesubInternal();
+    const current = useLive(api);
+    return useCallback((asked) => current.current === asked, [current]);
+}
+
+/** The api as of now, null once the component is gone. */
+export function useLive(api: MesubApi): RefObject<MesubApi | null> {
+    const current = useRef<MesubApi | null>(api);
+    current.current = api;
+    useEffect(() => {
+        current.current = api;
+        return () => {
+            current.current = null;
+        };
+    }, [api]);
+    return current;
 }

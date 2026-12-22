@@ -28,6 +28,7 @@ import {
     closeFrom,
     fact,
     noteOf,
+    parked,
     PayNow,
     STATUS,
     useSubscriptions,
@@ -193,8 +194,8 @@ export function SubscriptionDialog({
                         <h2 id={titleId}>{name}</h2>
                         {plan ? <span>by {plan.project_name}</span> : null}
                     </div>
-                    <span data-mesub-status={row.paused ? 'paused' : row.status}>
-                        {row.paused ? 'Parked' : (STATUS[row.status] ?? row.status)}
+                    <span data-mesub-status={parked(row) ? 'paused' : row.status}>
+                        {parked(row) ? 'Parked' : (STATUS[row.status] ?? row.status)}
                     </span>
                 </div>
 

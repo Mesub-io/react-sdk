@@ -69,10 +69,17 @@ export interface MesubApi {
  * `transaction_expires_at` (Mesub-io/backend#471), held beside the answer.
  */
 const deadlines = new WeakMap<object, number>();
+/** When the terms an answer carries expire, on this clock, the same way. */
+const termsDeadlines = new WeakMap<object, number>();
 
 /** When that answer's transaction stops landing, on this clock. Null when nobody said. */
 export function deadlineOf(answer: object): number | null {
     return deadlines.get(answer) ?? null;
+}
+
+/** When the terms of that answer expire, on this clock. Null when nobody said. */
+export function termsDeadlineOf(answer: object): number | null {
+    return termsDeadlines.get(answer) ?? null;
 }
 
 /**
@@ -184,12 +191,18 @@ export function createApi(options: ApiOptions): MesubApi {
                     'bad_response',
                 );
             }
-            const until = dyingAt(
-                answer.transaction_expires_at,
-                response.headers.get('Date'),
-                Date.now(),
-            );
+            const served = response.headers.get('Date');
+            const received = Date.now();
+            const until = dyingAt(answer.transaction_expires_at, served, received);
             if (until !== null) deadlines.set(answer, until);
+            // The terms too, but kept when dead on arrival: the checkout tells a wrong clock by it.
+            const ends = isObject(answer.terms)
+                ? Date.parse(String(answer.terms.expires_at))
+                : Number.NaN;
+            if (!Number.isNaN(ends)) {
+                const now = Date.parse(served ?? '');
+                termsDeadlines.set(answer, Number.isNaN(now) ? ends : received + (ends - now));
+            }
             return answer;
         }
 
@@ -202,6 +215,17 @@ export function createApi(options: ApiOptions): MesubApi {
     }
 
     const at = (id: string) => `/subscriptions/${encodeURIComponent(id)}`;
+
+    /** What a submit or a confirm settled. Without its subscription, it is not the routes' answer. */
+    async function settle(path: string, body: unknown): Promise<Settled> {
+        const answer = await request('POST', path, body, CHAIN_TIMEOUT_MS);
+        if (isObject(answer.subscription)) return answer as unknown as Settled;
+        throw new MesubClientError(
+            `${base}${path} did not answer as the @mesub/node routes do.`,
+            200,
+            'bad_response',
+        );
+    }
 
     return {
         plan: async (slug) =>
@@ -249,13 +273,11 @@ export function createApi(options: ApiOptions): MesubApi {
                 { features: CLIENT_FEATURES },
                 REQUEST_TIMEOUT_MS,
             )) as unknown as PreparedSubscription,
-        submit: async (id, signed) =>
-            (await request(
-                'POST',
-                `${at(id)}/submit`,
-                { transaction: signed.transaction, terms_signature: signed.terms_signature },
-                CHAIN_TIMEOUT_MS,
-            )) as unknown as Settled,
+        submit: (id, signed) =>
+            settle(`${at(id)}/submit`, {
+                transaction: signed.transaction,
+                terms_signature: signed.terms_signature,
+            }),
         build: async (action, id) =>
             (await request(
                 'POST',
@@ -267,13 +289,7 @@ export function createApi(options: ApiOptions): MesubApi {
             const answer = await request('POST', `${at(id)}/retry`, {}, REQUEST_TIMEOUT_MS);
             return answer.subscription as MesubSubscription;
         },
-        confirm: async (action, id, signature) =>
-            (await request(
-                'POST',
-                `${at(id)}/${action}/confirm`,
-                { signature },
-                CHAIN_TIMEOUT_MS,
-            )) as unknown as Settled,
+        confirm: (action, id, signature) => settle(`${at(id)}/${action}/confirm`, { signature }),
         offer: async (id) =>
             (await request(
                 'GET',
@@ -306,13 +322,8 @@ export function createApi(options: ApiOptions): MesubApi {
                 has_more: answer.has_more === true,
             };
         },
-        submitSigned: async (action, id, transaction) =>
-            (await request(
-                'POST',
-                `${at(id)}/${action}/submit`,
-                { transaction },
-                CHAIN_TIMEOUT_MS,
-            )) as unknown as Settled,
+        submitSigned: (action, id, transaction) =>
+            settle(`${at(id)}/${action}/submit`, { transaction }),
     };
 }
 
@@ -372,6 +383,17 @@ export function busyFor(error: unknown): number | null {
 /** The merchant's server says nobody is signed in on its site. */
 export function signedOut(error: unknown): boolean {
     return error instanceof MesubClientError && error.status === 401;
+}
+
+/**
+ * An answer that says nothing of what was sent: none, a 5xx, a page instead of
+ * JSON (a sign-in page after a redirect), or a 408 or 429, which a limit in
+ * front answers without a look at it.
+ */
+export function unsaid(error: unknown): boolean {
+    if (!(error instanceof MesubClientError)) return true;
+    const { status } = error;
+    return status === null || status < 400 || status >= 500 || status === 408 || status === 429;
 }
 
 /** No such route: a server whose `@mesub/node` predates it. An unknown subscription names its code. */

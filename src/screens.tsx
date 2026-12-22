@@ -419,11 +419,11 @@ export function failureScreen({
     chain: SolanaChain;
     busy: boolean;
     onAct(action: Failure['action']): void;
-    // Leaves the failure for the screen before it. None while something may still land.
+    // Leaves the failure for the screen before it, and another wallet. Only when nothing can have landed.
     onBack?: (() => void) | undefined;
     backLabel: string;
 }): DialogScreen {
-    const back = failure.moved === 'pending' ? undefined : onBack;
+    const back = failure.moved === 'safe' ? onBack : undefined;
     return {
         step: failure.step,
         view: `${failure.step}-failed-${failure.title}`,

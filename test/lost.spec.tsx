@@ -98,7 +98,7 @@ function inDoubt() {
 }
 
 /** Checked again: the same bytes, and the payment found. */
-async function found(site: ReturnType<typeof mount>) {
+async function found(site: ReturnType<typeof mount>, builds = 1) {
     site.answers(paid);
     await press('Check again');
     await heading('You are subscribed');
@@ -106,7 +106,7 @@ async function found(site: ReturnType<typeof mount>) {
     expect(new Set(sent.map((body) => JSON.stringify(body))).size).toBe(1);
     expect(site.first.signTransaction).toHaveBeenCalledTimes(1);
     expect(site.second.signTransaction).not.toHaveBeenCalled();
-    expect(bodies(site.fetch, 'POST /subscriptions')).toHaveLength(1);
+    expect(bodies(site.fetch, 'POST /subscriptions')).toHaveLength(builds);
     await waitFor(() => expect(site.onSubscribed).toHaveBeenCalledTimes(1));
 }
 
@@ -115,10 +115,18 @@ describe('a submit that got no answer, then one that says nothing of it', () => 
         ['a 401, the session over', () => refusal(401, 'unauthenticated', 'Sign in first.')],
         ["a 403 of the site's own", () => refusal(403, 'forbidden', 'No.')],
         ['a 403 page', () => html(403)],
-        ['a 404 of Mesub', () => refusal(404, 'subscription_not_found', 'No such subscription.')],
         ['a 404 page', () => html(404)],
+        ['a 404 of Mesub', () => refusal(404, 'subscription_not_found', 'No such subscription.')],
         ['a 409 about something else', () => refusal(409, 'already_subscribed', 'Already.')],
         ['a 409 with no code', () => html(409)],
+        // Said of this request: an earlier one may have been let through, and be landing.
+        ['another tab had one built', () => refusal(400, 'not_our_transaction', 'Not ours.')],
+        ['terms that changed', () => refusal(409, 'terms_changed', 'Changed.')],
+        ['terms taken meanwhile', () => refusal(403, 'terms_used', 'Used.')],
+        ['a plan full since', () => refusal(409, 'seat_cap_reached', 'Full.')],
+        ['a period about to turn', () => refusal(409, 'comeback_period_rolling', 'Wait.')],
+        ['a lifetime bought since', () => refusal(409, 'lifetime_access_held', 'Held.')],
+        ['terms too old, heard once', () => refusal(403, 'terms_expired', 'Expired.')],
         ['a 429', () => refusal(429, 'rate_limited', 'Too many.', { 'Retry-After': '20' })],
         ['a 408', () => html(408)],
         ['a 500', () => refusal(500, 'unexpected', 'Oops.')],
@@ -171,9 +179,9 @@ describe('a submit that got no answer, then one that says nothing of it', () => 
     });
 
     it.each([
-        [403, 'terms_expired', 'These terms expired.'],
         [409, 'transaction_refused', 'The network refused it.'],
-        [409, 'seat_cap_reached', 'This plan is full.'],
+        [403, 'invalid_terms_signature', 'Not a signature of it.'],
+        [403, 'terms_missing', 'Ask for the terms.'],
     ])('ends on Mesub saying it never left: %i %s', async (status, code, message) => {
         const site = mount(down);
         await pay();
@@ -188,6 +196,64 @@ describe('a submit that got no answer, then one that says nothing of it', () => 
         await close();
         await open();
         expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
+    });
+});
+
+describe('a refusal that says it with time', () => {
+    const expired: Handler = () => refusal(403, 'terms_expired', 'These terms expired.');
+
+    it('believes terms too old once a minute went by', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.answers(expired);
+        const start = Date.now();
+        const now = vi.spyOn(Date, 'now');
+        for (const [n, after] of [0, 59_000].entries()) {
+            now.mockReturnValue(start + after);
+            await press('Check again');
+            await waitFor(() => expect(site.submits()).toHaveLength(n + 2));
+            await heading('Still confirming');
+            inDoubt();
+        }
+        now.mockReturnValue(start + 61_000);
+        await press('Check again');
+        await heading('Could not subscribe');
+        expect(said()).toContain('Nothing was charged.');
+        now.mockRestore();
+    });
+
+    it('asks once more before it replaces a transaction said expired', async () => {
+        const site = mount(down);
+        await pay();
+        await heading('Still confirming');
+        site.answers(() => refusal(409, 'transaction_expired', 'Expired.'));
+        await press('Check again');
+        await waitFor(() => expect(site.submits()).toHaveLength(3));
+        await heading('Still confirming');
+        inDoubt();
+        await found(site);
+    });
+
+    it('is in doubt from the first when the server may have sent it twice', async () => {
+        const start = Date.now();
+        const now = vi.spyOn(Date, 'now');
+        const site = mount(() => {
+            now.mockReturnValue(start + 10_500);
+            return refusal(400, 'not_our_transaction', 'Not ours.');
+        });
+        await pay();
+        await heading('Still confirming');
+        inDoubt();
+        now.mockRestore();
+        await found(site);
+    });
+
+    it('is a plain refusal when it comes at once: a wallet that changed the transaction', async () => {
+        mount(() => refusal(400, 'not_our_transaction', 'Not ours.'));
+        await pay();
+        await heading('Could not subscribe');
+        expect(said()).toContain('Nothing was charged.');
     });
 });
 
@@ -318,7 +384,13 @@ describe('every way out of the window, and back', () => {
         forgetSends();
         site.show({ page: true });
         await open();
-        site.answers(() => refusal(409, 'transaction_expired', 'Expired.'));
+        site.answers(() =>
+            json(201, {
+                subscription: subscription({ status: 'pending', access: false }),
+                reason: 'Expired.',
+                reason_code: 'transaction_expired',
+            }),
+        );
         await press('Check again');
 
         await heading('Transaction expired');
@@ -372,6 +444,59 @@ describe('every way out of the window, and back', () => {
 
         expect(await screen.findByRole('button', { name: 'Continue with a wallet' })).toBeTruthy();
         vi.mocked(Date.now).mockRestore();
+    });
+});
+
+describe('two tabs on the same plan', () => {
+    it('never says unpaid what the first tab paid, once the second had one built', async () => {
+        // As Mesub does: a submit is weighed against the transaction built last, before anything.
+        let last = '';
+        let builds = 0;
+        const landed: string[] = [];
+        const site = mount(
+            (body) => {
+                const { transaction } = body as { transaction: string };
+                if (!atob(transaction).endsWith(last)) {
+                    return refusal(400, 'not_our_transaction', 'This is not the transaction.');
+                }
+                landed.push(transaction);
+                return landed.length === 1 ? html(504) : paid();
+            },
+            {
+                'POST /subscriptions': () => {
+                    last = `built ${++builds}`;
+                    return json(201, { ...prepared(), transaction: btoa(last) });
+                },
+            },
+        );
+        await pay();
+        await heading('Still confirming');
+        expect(landed).toHaveLength(1);
+        await close();
+        // A tab has its own storage and its own copy of the page.
+        const first = { ...sessionStorage };
+        const other = () => {
+            sessionStorage.clear();
+            forgetSends();
+        };
+        other();
+        await open();
+        await press('Continue with a wallet');
+        await press(/Fake Wallet/);
+        await screen.findByRole('button', { name: 'Sign and pay 2 USDC' });
+        expect(builds).toBe(2);
+        await close();
+
+        other();
+        for (const [key, value] of Object.entries(first)) sessionStorage.setItem(key, value);
+        await open();
+        await heading('Still confirming');
+        await press('Check again');
+        await waitFor(() => expect(site.submits()).toHaveLength(2));
+        await heading('Still confirming');
+        inDoubt();
+        expect(landed).toHaveLength(1);
+        await found(site, 2);
     });
 });
 

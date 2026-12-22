@@ -42,6 +42,7 @@ import {
     keepSend,
     maySend,
     placeOf,
+    replayed,
     sendSaid,
     type Sent,
 } from './sends';
@@ -644,6 +645,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             trial,
             terms: held.terms.message,
             at: Date.now(),
+            asked: Date.now(),
             lost: false,
             answer: null,
             owner: null,
@@ -705,12 +707,14 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     }
 
     // Also "Check again": Mesub recognises what it already co-signed and answers from the chain.
-    async function submit(waited = false) {
+    // `again`: sent once more on its own already, the next one is on a click.
+    async function submit(again = false) {
         const handed = sent.current;
         if (!handed) return;
         const current = begin();
         // The last window opened speaks for it, closed or not: an earlier one says nothing more.
         handed.owner = self.current;
+        if (!handed.answer) handed.asked = Date.now();
         // Kept before it leaves: whatever happens to this window, it may be paid.
         keepSend(place, handed);
         setView({ name: 'submitting', signature: handed.signature });
@@ -721,7 +725,9 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             });
             settled = await handed.answer;
         } catch (error) {
-            if (handed.owner === self.current) await unanswered(handed, error, current, waited);
+            // Maybe the word on a second send of the merchant's server, the first left unanswered.
+            if (replayed(handed)) handed.lost = true;
+            if (handed.owner === self.current) await unanswered(handed, error, current, again);
             return;
         }
         if (handed.owner === self.current) await answered(handed, settled, current);
@@ -821,13 +827,19 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         handed: Sent,
         error: unknown,
         current: () => boolean,
-        waited: boolean,
+        again: boolean,
     ) {
         const words = checkoutWords(handed.trial);
         const code = error instanceof MesubClientError ? error.code : null;
-        if (code === 'transaction_expired') {
+        if (code === 'transaction_expired' && !handed.lost) {
             dropSend(place, handed);
             if (current()) await renew(handed, current);
+            return;
+        }
+        // After a send that got no answer, that one may have landed just in time. Asked once more:
+        // whichever Mesub co-signed, it then answers from the chain.
+        if (code === 'transaction_expired' && !again && current()) {
+            await submit(true);
             return;
         }
         // Too many submits at once (Mesub-io/backend#505): the same bytes, once more after the
@@ -838,7 +850,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             handed.lost = true;
             keepSend(place, handed);
             if (!current()) return;
-            if (!waited && busy <= BUSY_WAIT_MAX_S) {
+            if (!again && busy <= BUSY_WAIT_MAX_S) {
                 setView({
                     name: 'submitting',
                     signature: handed.signature,
@@ -891,7 +903,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             return;
         }
         // No word on what became of it: Mesub may have sent it.
-        if (maySend(error, handed.lost)) {
+        if (maySend(error, handed)) {
             handed.lost = true;
             keepSend(place, handed);
             if (current()) {

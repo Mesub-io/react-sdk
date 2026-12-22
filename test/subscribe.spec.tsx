@@ -1680,6 +1680,14 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(bodies(fetch, 'POST /subscriptions')).toHaveLength(1);
     });
 
+    /** Submit settled nothing, for that `reason_code`, in a sentence the widget never reads. */
+    const unsettled = (code: string) => () =>
+        json(201, {
+            subscription: subscription({ status: 'pending', access: false }),
+            reason: 'Reworded any day.',
+            reason_code: code,
+        });
+
     it('replaces one that expired while its outcome was unknown, on Check again', async () => {
         const { fetch, wallet } = setup({
             overrides: {
@@ -1689,7 +1697,9 @@ describe('a fresh transaction, once the terms are signed', () => {
                 ),
                 [SUBMIT]: inTurn(
                     () => refusal(502, 'unavailable', 'Mesub did not answer.'),
+                    // Mesub co-signed it only then, too late; sent again, it answers from the chain.
                     expiredAtSubmit,
+                    unsettled('transaction_expired'),
                     () => json(201, { subscription: subscription() }),
                 ),
             },
@@ -1706,14 +1716,6 @@ describe('a fresh transaction, once the terms are signed', () => {
         expect(wallet.signMessage).toHaveBeenCalledTimes(1);
         expect(bodies(fetch, 'POST /subscriptions')).toHaveLength(1);
     });
-
-    /** Submit settled nothing, for that `reason_code`, in a sentence the widget never reads. */
-    const unsettled = (code: string) => () =>
-        json(201, {
-            subscription: subscription({ status: 'pending', access: false }),
-            reason: 'Reworded any day.',
-            reason_code: code,
-        });
 
     it('replaces a transaction whose reason_code says it expired: no failed payment', async () => {
         const { fetch, wallet, onSubscribed } = setup({

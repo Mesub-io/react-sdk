@@ -157,7 +157,12 @@ it('frees Check again when the step it waited on is left', async () => {
     await heading('Still confirming');
 
     // Expired, and the wallet never answers for the next one.
-    answer = () => refusal(409, 'transaction_expired', 'Expired.');
+    answer = () =>
+        json(201, {
+            subscription: subscription({ status: 'pending', access: false }),
+            reason: 'Expired.',
+            reason_code: 'transaction_expired',
+        });
     wallet.signTransaction.mockImplementationOnce(() => new Promise(() => undefined));
     await press('Check again');
     await heading('Approve the payment in Fake Wallet');

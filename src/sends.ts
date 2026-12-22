@@ -20,6 +20,10 @@ export interface Sent {
     terms: string;
     // When it was first sent, on this clock.
     at: number;
+    // And last.
+    asked: number;
+    // When Mesub first said its terms are too old, after a send that got no answer.
+    termsOver?: number | undefined;
     // A send of it got no answer that says what became of it: it may have been paid.
     lost: boolean;
     // The rest lives with the page: null once it was reloaded.
@@ -108,33 +112,60 @@ export function forgetSends(): void {
 }
 
 /**
- * Mesub's refusals that do say the transaction never left: they come after it
- * looked for this very transaction among those it co-signed, or say it cannot
- * be sent at all. Only these end a send that got no answer. Any other word is
- * about the request: a sign-in, a limit, another state of the subscription.
+ * Mesub's refusals that prove, whichever tab or process sent it before, that
+ * the transaction was not sent and never will be. Only these end a send that
+ * got no answer, each for the reason beside it, read in Mesub's submit. The
+ * rule for a new one: Mesub says it after it looked for this transaction among
+ * those it co-signed, and no earlier request still running can send it after.
+ *
+ * Left out, as an earlier send may have landed, or still land:
+ * - not_our_transaction: said before Mesub looks for it, by the transaction
+ *   built last, and another tab may have had one built since;
+ * - terms_changed, seat_cap_reached, comeback_period_rolling,
+ *   lifetime_access_held: an earlier request may have passed that check
+ *   before it turned, and be sending it;
+ * - terms_used: an earlier request may have taken the terms over, not spent yet;
+ * - transaction_expired: the same, on a transaction it sent just in time.
  */
 const NEVER_SENT = new Set([
+    // Terms pay for one co-signature: this request took it, and the network refused it unsent.
     'transaction_refused',
-    'not_our_transaction',
-    'terms_expired',
-    'terms_missing',
-    'terms_changed',
-    'terms_used',
+    // The same bytes get the same verdict each time: no request of these ever passed it.
     'invalid_terms_signature',
-    'seat_cap_reached',
-    'comeback_period_rolling',
-    'lifetime_access_held',
+    // None left to spend, and looked for once more after that: nobody spent them on this one.
+    'terms_missing',
+    // Unspent and too old to be, once no request that found them good can still run: see below.
+    'terms_expired',
 ]);
+
+/** What a request that found the terms good may still take to spend them, clocks included. */
+const TERMS_SPENT_WITHIN_MS = 60_000;
 
 /** The same submit is being settled by another request, or the subscription moved on since. */
 const MOVING = new Set(['submit_in_progress', 'subscription_changed', 'not_awaiting_signature']);
 
 /** Whether a failed submit leaves open that the transaction was sent, or will be. */
-export function maySend(error: unknown, lost: boolean): boolean {
+export function maySend(error: unknown, sent: Sent, now = Date.now()): boolean {
     if (unsaid(error)) return true;
     const code = error instanceof MesubClientError ? (error.code ?? '') : '';
-    return MOVING.has(code) || (lost && !NEVER_SENT.has(code));
+    if (MOVING.has(code)) return true;
+    if (!sent.lost) return false;
+    if (code === 'terms_expired') {
+        // Believed the second time, a minute after the first.
+        sent.termsOver ??= now;
+        return now - sent.termsOver < TERMS_SPENT_WITHIN_MS;
+    }
+    return !NEVER_SENT.has(code);
 }
+
+/**
+ * Past this, an answer may be to a second send of the merchant's own server:
+ * `@mesub/node` waits 10 seconds before it sends again a submit that got none.
+ */
+const REPLAYED_AFTER_MS = 9_000;
+
+export const replayed = (sent: Sent, now = Date.now()): boolean =>
+    now - sent.asked >= REPLAYED_AFTER_MS;
 
 /** The statuses of a subscription that was made on Solana, whatever became of it since. */
 const MADE: MesubSubscriptionStatus[] = [

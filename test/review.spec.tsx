@@ -58,8 +58,9 @@ const row = (name: string) =>
         ?.textContent ?? null;
 
 describe('the next charge', () => {
-    // A return keeps its billing period: two days left of it here, on a plan of three.
-    const at = `${new Date(Date.now() + 50 * HOUR).toISOString().slice(0, 16)}:00.000Z`;
+    // A return keeps its billing period: 40 hours left of it here, on a plan of three days. More
+    // than a day from that plan's own date, so never the same day, whatever the hour and the zone.
+    const at = `${new Date(Date.now() + 40 * HOUR).toISOString().slice(0, 16)}:00.000Z`;
     const said = `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
     const back = terms(
         'Amount: 2 USDC every 3 days',

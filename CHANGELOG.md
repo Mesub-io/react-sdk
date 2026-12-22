@@ -5,10 +5,10 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
-## 0.2.0 (2026-12-21)
+## 0.2.0 (2026-12-22)
 
-- Ready for free trials, which Mesub does not serve yet: nothing changes on
-  screen until it does. A minor because two types grow, `MesubSubscriptionStatus`
+- Ready for free trials, which Mesub does not serve yet: nothing of a trial shows
+  until it does. The fixes below apply at once. A minor because two types grow, `MesubSubscriptionStatus`
   with `trialing` and `MesubStopReason` with `merchant`: a `switch` of yours
   that names every value needs the new ones.
 - With `trial_days` on a checkout, the window says it is free for that long,

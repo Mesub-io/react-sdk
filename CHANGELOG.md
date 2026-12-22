@@ -5,6 +5,15 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
+## Unreleased
+
+- With `no_charge_until` on a checkout (a customer you let back over what they still
+  held), the window says "No payment now", "Mesub will charge you nothing before" that
+  date and when the next charge comes, from the review to the receipt. The button reads
+  "Sign and subscribe", no longer "Sign and pay 10 USDC". `onSubscribed` and
+  `subscribe()` then give a subscription with `no_charge_until`: nothing was paid, even
+  when its `status` is `active`.
+
 ## 0.2.0 (unreleased)
 
 - Ready for free trials, which Mesub does not serve yet: nothing changes on

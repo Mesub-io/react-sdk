@@ -185,6 +185,11 @@ function Buy() {
 when it did not go through. The hook also gives `subscription` and
 `signature`, the transaction's id when the wallet is its first signer.
 
+A subscription made is not always a payment. Nothing was paid when its `status` is
+`trialing`, nor when it has a `no_charge_until`: a customer you let back over what they
+still held, whom Mesub charges nothing before that date. That field is only on what
+`onSubscribed`, `subscribe()` and the hook give, never on a subscription read later.
+
 ## Manage
 
 ```tsx

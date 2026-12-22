@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { cadence, moment, termsLines } from './format';
-import type { MesubSubscription } from './types';
+import { cadence, moment, noChargeAt, planEnd, termsLines } from './format';
+import type { MesubPlan, MesubSubscription, PreparedSubscription } from './types';
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -53,6 +53,26 @@ export function nextChargeAt(terms: string, hours: number, now = Date.now()): st
     const line = termsLines(terms).find(({ label }) => label === 'Then');
     const at = instantIn(line?.value, 'from');
     return new Date(at ?? now + hours * 3_600_000).toISOString();
+}
+
+/** A checkout that pays nothing, trial aside: a customer let back over what they still held. */
+export interface NoCharge {
+    // When the next charge comes, at the earliest.
+    until: string;
+    // The plan's end when it comes first: no charge ever does.
+    planEnds: string | null;
+}
+
+/** Null for a checkout that pays now or starts a trial, and from a server that does not say. */
+export function noChargeOf(
+    { no_charge_until: until, terms }: PreparedSubscription,
+    plan: Pick<MesubPlan, 'ends_at'>,
+): NoCharge | null {
+    if (!until || Number.isNaN(Date.parse(until))) return null;
+    // The terms name the charges to come when there are any; the plan's end decides without them.
+    const goesOn = termsLines(terms.message).some(({ label }) => label === 'Then');
+    const over = !goesOn && noChargeAt(Date.parse(until), plan.ends_at);
+    return { until, planEnds: over ? plan.ends_at : null };
 }
 
 type Row = Pick<MesubSubscription, 'trial_ends_at' | 'current_period_start'>;
@@ -379,7 +399,41 @@ const FREE = (days: number): CheckoutWords => ({
     transaction: 'Transaction',
 });
 
-/** The words of a checkout, by the days of its trial: 0 for none. */
-export function checkoutWords(days: number): CheckoutWords {
+/**
+ * What a checkout that pays nothing says of the money. "Mesub will charge you
+ * nothing" and no more: the wallet still pays Solana's fee, and only the chain
+ * binds the plan's owner.
+ */
+export const NO_CHARGE = {
+    price: 'No payment now',
+    today: 'Nothing',
+    note: ({ until, planEnds }: NoCharge) =>
+        planEnds
+            ? `Mesub will charge you nothing: the plan ends on ${planEnd(planEnds)}.`
+            : `Mesub will charge you nothing before ${moment(until)}.`,
+} as const;
+
+/** The transaction lets a customer back: it pays nothing, and starts no trial. */
+const BACK = ({ planEnds }: NoCharge): CheckoutWords => ({
+    ...FREE(0),
+    go: () => 'Sign and subscribe',
+    step2: (price, every) =>
+        planEnds
+            ? 'Step 2 of 2: no payment now, nor later.'
+            : `Step 2 of 2: no payment now, ${TRIAL.after(price, every)}.`,
+    pending: 'Your subscription may still start.',
+    unverified:
+        'The transaction is on Solana, and Mesub is still checking it. Wait a moment, then check again: you are never subscribed twice.',
+    before: 'Your last try to subscribe got no answer. Check what became of it before you subscribe again.',
+    odd: 'Something went wrong with your subscription',
+    contact: (merchant) => `Contact ${merchant} before you subscribe again.`,
+    failed: 'Your subscription did not start',
+    done: 'You are subscribed',
+    summary: (plan, price, every) => (planEnds ? plan : `${plan}, ${price} ${every}`),
+});
+
+/** The words of a checkout: one that pays nothing before a date, else by the days of its trial. */
+export function checkoutWords(days: number, noCharge: NoCharge | null = null): CheckoutWords {
+    if (noCharge) return BACK(noCharge);
     return days > 0 ? FREE(days) : PAID;
 }

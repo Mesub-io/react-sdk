@@ -136,6 +136,10 @@ export interface MesubSubscription {
     created_at: string;
     // When it was set up on Solana: with its first payment, or at the start of its trial.
     confirmed_at: string | null;
+    // Only on the one a checkout just made (`onSubscribed`, `subscribe()`), when it paid
+    // nothing: a customer you let back, whom Mesub charges nothing before that date. Its
+    // `status` can be `active`. Absent when it was paid, and on any subscription read later.
+    no_charge_until?: string;
 }
 
 /** What subscribing costs the wallet in SOL, in lamports. */
@@ -179,6 +183,10 @@ export interface PreparedSubscription {
     // The free trial these terms give, in days: it can differ from the plan's own. Null for
     // none, the first period then paid now; absent from an older server, which gives none.
     trial_days?: number | null;
+    // On a customer the merchant lets back over what they still held: the transaction pays
+    // nothing, and Mesub charges nothing before this date. Null when it pays, or starts a
+    // trial; absent from an older server, where it never happens.
+    no_charge_until?: string | null;
 }
 
 /**

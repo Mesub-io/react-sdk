@@ -22,8 +22,8 @@ export interface UseSubscribeResult {
     // `open` while the dialog is up and nothing is being signed.
     state: SubscribeState;
     subscription: MesubSubscription | null;
-    // The transaction that made it, base58: it paid the first period, or started a free
-    // trial. Set when the wallet is its first signer.
+    // The transaction that made it, base58: it paid the first period, started a free trial,
+    // or let back a customer who pays nothing yet (`subscription.no_charge_until`). Set when the wallet is its first signer.
     signature: string | null;
     // Opens the checkout. Resolves when it closes: the subscription, or null if it did not go through.
     subscribe(): Promise<MesubSubscription | null>;
@@ -109,6 +109,7 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
         const { state, subscription, signature, subscribe } = useSubscribe(plan, { onSubscribed });
         const busy = state === 'signing' || state === 'confirming';
         const trialing = subscription?.status === 'trialing';
+        const unpaid = trialing || Boolean(subscription?.no_charge_until);
         // No clock is read before there is a date to write: Next.js refuses one as it prerenders.
         const due = subscription
             ? moment(trialing ? firstChargeOf(subscription) : subscription.next_charge_at)
@@ -142,7 +143,7 @@ export const SubscribeButton = forwardRef<HTMLButtonElement, SubscribeButtonProp
                         {due && signature ? ' · ' : null}
                         {signature ? (
                             <a href={explorerUrl(signature, chain)} target="_blank" rel="noopener">
-                                {checkoutWords(trialing ? 1 : 0).transaction}
+                                {checkoutWords(unpaid ? 1 : 0).transaction}
                             </a>
                         ) : null}
                     </span>

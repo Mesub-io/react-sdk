@@ -60,6 +60,26 @@ export function MesubDialog({
         };
     }, []);
 
+    // Escape closes this window only. Such a window listens on the document for it, ahead of ours,
+    // and would close too, or alone when the focus is on none of our controls: heard first.
+    const close = useRef(onClose);
+    close.current = onClose;
+    useEffect(() => {
+        const escape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.isComposing) return;
+            const { target } = event;
+            // Typed in something the page opened over this one.
+            if (target instanceof Element && target !== document.body) {
+                if (!dialog.current?.contains(target)) return;
+            }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            close.current();
+        };
+        window.addEventListener('keydown', escape, true);
+        return () => window.removeEventListener('keydown', escape, true);
+    }, []);
+
     useEffect(() => {
         const node = dialog.current;
         const control = node?.querySelector<HTMLElement>(FIRST_CONTROL);
@@ -89,12 +109,6 @@ export function MesubDialog({
                     event.clientY >= box.top &&
                     event.clientY <= box.bottom;
                 if (!inside) onClose();
-            }}
-            onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                    event.preventDefault();
-                    onClose();
-                }
             }}
         >
             {/* Empty on purpose: the CSS draws both icons with :empty. */}

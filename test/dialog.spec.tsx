@@ -43,6 +43,40 @@ describe('over a window that locks the page', () => {
     });
 });
 
+describe('Escape, over a window of the page', () => {
+    /** As Radix listens for it: on the document, before anything on the page. */
+    const merchant = vi.fn();
+    beforeEach(() => document.addEventListener('keydown', merchant, true));
+    afterEach(() => {
+        document.removeEventListener('keydown', merchant, true);
+        merchant.mockClear();
+    });
+
+    it.each([
+        ['on a control', (dialog: HTMLElement) => within(dialog).getAllByRole('button')[0]!],
+        ['on none', () => document.body],
+    ])('closes this one only, the focus %s', async (_, from) => {
+        const dialog = await open();
+        fireEvent.keyDown(from(dialog), { key: 'Escape' });
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(merchant).not.toHaveBeenCalled();
+        fireEvent.keyDown(document.body, { key: 'Escape' });
+        expect(merchant).toHaveBeenCalledTimes(1);
+    });
+
+    it('is left to what the page opened over this one, and other keys too', async () => {
+        const dialog = await open();
+        const over = document.body.appendChild(document.createElement('input'));
+        fireEvent.keyDown(over, { key: 'Escape' });
+        fireEvent.keyDown(within(dialog).getAllByRole('button')[0]!, { key: 'Enter' });
+
+        expect(merchant).toHaveBeenCalledTimes(2);
+        expect(screen.getByRole('dialog')).toBeTruthy();
+        over.remove();
+    });
+});
+
 it('is closed before it goes, so the browser gives the focus back', async () => {
     const close = vi.spyOn(HTMLDialogElement.prototype, 'close');
     const dialog = await open();

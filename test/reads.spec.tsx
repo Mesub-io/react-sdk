@@ -85,6 +85,63 @@ describe('after a Pay now', () => {
         expect(site.reads()).toBe(reads);
     });
 
+    it('shows each of two payments, the first to be sent the last to land', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const paid = new Set<string>();
+        const row = (id: string) => (paid.has(id) ? subscription({ id }) : late({ id }));
+        const fetch = server({
+            'GET /plans/pro': () => json(200, plan),
+            [LIST]: () => json(200, { subscriptions: [row('sub_1'), row('sub_2')] }),
+            'POST /subscriptions/sub_1/retry': () => json(202, { subscription: late() }),
+            'POST /subscriptions/sub_2/retry': () => json(202, { subscription: late() }),
+        });
+        render(
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <ManageSubscriptions />
+            </MesubProvider>,
+        );
+        const buttons = await screen.findAllByRole('button', { name: 'Pay now' });
+        fireEvent.click(buttons[0]!);
+        await wait(2_000);
+        fireEvent.click(buttons[1]!);
+        await wait(3_000);
+        paid.add('sub_2');
+        await wait(8_000);
+        expect(screen.getAllByText('Active')).toHaveLength(1);
+        paid.add('sub_1');
+        await wait(60_000);
+        expect(screen.getAllByText('Active')).toHaveLength(2);
+    });
+
+    it('shows it when `fetch` changed meanwhile, for the same customer', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        let row = late();
+        let answer!: (response: Response) => void;
+        const as = () =>
+            server({
+                'GET /plans/pro': () => json(200, plan),
+                [LIST]: () => json(200, { subscriptions: [row] }),
+                'POST /subscriptions/sub_1/retry': () =>
+                    new Promise<Response>((resolve) => (answer = resolve)),
+            });
+        const site = (fetch: ReturnType<typeof as>) => (
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <ManageSubscriptions />
+            </MesubProvider>
+        );
+        const { rerender } = render(site(as()));
+        fireEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+        await waitFor(() => expect(answer).toBeTruthy());
+        rerender(site(as()));
+        await act(async () => answer(json(202, { subscription: late() })));
+        await wait(2_000);
+        rerender(site(as()));
+        await wait(2_000);
+        row = subscription();
+        await wait(60_000);
+        expect(screen.getByText('Active')).toBeTruthy();
+    });
+
     it('reads again when it was paid meanwhile', async () => {
         const site = await pay(() => refusal(409, 'subscription_not_late', 'It is not late.'));
         site.serves(() => json(200, { subscriptions: [subscription()] }));
@@ -169,6 +226,78 @@ it('keeps the purchases of who is signed in now, whichever answer comes last', a
 
     expect(screen.getByText("B's own")).toBeTruthy();
     expect(screen.queryByText("A's own")).toBeNull();
+});
+
+// However many reads came before: an answer asked for as somebody else is never shown.
+describe.each(['subscriptions', 'purchases'] as const)('a late answer to a list: %s', (kind) => {
+    const list = (name: string) =>
+        kind === 'subscriptions'
+            ? json(200, { subscriptions: [subscription({ plan: name })], has_more: false })
+            : json(200, { purchases: [{ id: name, offer: { id: name, name } }], has_more: false });
+    const answers: [string, () => Response][] = [
+        ['served', () => list("A's late")],
+        ['refused', () => refusal(503, 'unavailable', "A's error")],
+        ['signed out', () => refusal(401, 'unauthenticated', 'Sign in.')],
+    ];
+
+    async function change(bList: Handler) {
+        let reload!: () => Promise<void>;
+        const seen: string[] = [];
+        function Rows() {
+            const held = useSubscriptions();
+            const bought = usePurchases();
+            reload = kind === 'subscriptions' ? held.reload : bought.reload;
+            const { state, error } = kind === 'subscriptions' ? held : bought;
+            const names =
+                kind === 'subscriptions'
+                    ? held.subscriptions.map((row) => row.plan)
+                    : bought.purchases.map((row) => row.offer.name);
+            const text = `${state} ${names.join()} ${error ?? ''}`.trim();
+            seen.push(text);
+            return <output>{text}</output>;
+        }
+        let answer!: (response: Response) => void;
+        let left = 4;
+        const as = (read: Handler) =>
+            server({
+                [LIST]: () => json(200, { subscriptions: [], has_more: false }),
+                'GET /purchases': () => json(200, { purchases: [], has_more: false }),
+                [kind === 'subscriptions' ? LIST : 'GET /purchases']: read,
+            });
+        const a = as(() =>
+            left-- > 0 ? list("A's own") : new Promise<Response>((resolve) => (answer = resolve)),
+        );
+        const site = (fetch: typeof a) => (
+            <MesubProvider endpoint={ENDPOINT} fetch={fetch}>
+                <Rows />
+            </MesubProvider>
+        );
+        const { rerender } = render(site(a));
+        await screen.findByText("ready A's own");
+        for (let read = 0; read < 3; read++) await act(() => reload());
+        void reload();
+        await waitFor(() => expect(answer).toBeTruthy());
+        rerender(site(as(bList)));
+        seen.length = 0;
+        return { seen, late: (response: Response) => act(async () => answer(response)) };
+    }
+
+    it.each(answers)('shows nothing before the next customer’s own (%s)', async (_, say) => {
+        let own!: (response: Response) => void;
+        const site = await change(() => new Promise<Response>((resolve) => (own = resolve)));
+        await site.late(say());
+        await act(async () => own(list("B's own")));
+        expect(await screen.findByText("ready B's own")).toBeTruthy();
+        expect(site.seen.join()).not.toMatch(/late|error|signed-out/);
+    });
+
+    it.each(answers)('nor after it (%s)', async (_, say) => {
+        const site = await change(() => list("B's own"));
+        await screen.findByText("ready B's own");
+        await site.late(say());
+        expect(screen.getByText("ready B's own")).toBeTruthy();
+        expect(site.seen.join()).not.toMatch(/late|error|signed-out/);
+    });
 });
 
 describe('the customer changes while a Pay now is on its way', () => {

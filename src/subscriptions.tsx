@@ -255,9 +255,12 @@ export function useSubscriptions(): UseSubscriptionsResult {
         show(served);
     }, [api, isCurrent, show]);
 
-    // The reads still to come after a Pay now: none for a list that is gone, or another customer's.
+    // The reads still to come after a Pay now, none once the list is gone. Always as who is on
+    // screen by then: a `fetch` that changed may be the same customer's, or another's.
     const later = useRef<ReturnType<typeof setTimeout>[]>([]);
-    useEffect(() => () => later.current.splice(0).forEach(clearTimeout), [api]);
+    const onScreen = useRef({ api, refresh });
+    onScreen.current = { api, refresh };
+    useEffect(() => () => later.current.splice(0).forEach(clearTimeout), []);
 
     // On mount, and each time a subscription was made or changed through the widget.
     useEffect(() => {
@@ -312,7 +315,7 @@ export function useSubscriptions(): UseSubscriptionsResult {
                     failure instanceof MesubClientError &&
                     failure.code === 'subscription_not_late'
                 ) {
-                    void refresh();
+                    void onScreen.current.refresh();
                 }
                 return {
                     ok: false,
@@ -321,19 +324,20 @@ export function useSubscriptions(): UseSubscriptionsResult {
                 };
             }
             // Still late until the pull lands, in seconds or so: read until the list says it.
-            if (isCurrent(api)) {
-                void refresh();
-                later.current.splice(0).forEach(clearTimeout);
-                later.current = PAID_READS_MS.map((wait) =>
-                    setTimeout(() => {
-                        const row = latest.current.find((each) => each.id === id);
-                        if (row?.status === 'unpaid') void refresh();
-                    }, wait),
+            if (isCurrent(onScreen.current.api)) {
+                void onScreen.current.refresh();
+                later.current.push(
+                    ...PAID_READS_MS.map((wait) =>
+                        setTimeout(() => {
+                            const row = latest.current.find((each) => each.id === id);
+                            if (row?.status === 'unpaid') void onScreen.current.refresh();
+                        }, wait),
+                    ),
                 );
             }
             return { ok: true, message: PAY_NOW_SENT };
         },
-        [api, isCurrent, refresh],
+        [api, isCurrent],
     );
 
     return { state, subscriptions, hasMore, error, reload, payNow, manage };

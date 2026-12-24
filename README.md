@@ -57,6 +57,12 @@ app.use(
 );
 ```
 
+Always give `external_id` to a customer who has an account with you, from a session
+you verified, always the same one: not their email, and never a fixed value. It is
+how Mesub knows them on another wallet: a plan then gives them one free trial, one
+you stopped stays out, and they cannot pay twice while a payment waits for its
+confirmation.
+
 In your app, once:
 
 ```tsx

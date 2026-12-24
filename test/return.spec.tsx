@@ -378,7 +378,7 @@ describe('a resume around the end of a free trial', () => {
     const UNDATED =
         'We cannot tell yet whether this resume landed before the free trial ended, so the subscription stays cancelled for now. Mesub checks again on its own.';
     const OVER =
-        'The free trial is over, so this resume starts nothing again and nothing is charged. Subscribe again to come back.';
+        'The free trial is over, so this resume starts nothing again and Mesub will charge you nothing. Subscribe again to come back.';
     const cancelled = subscription({
         status: 'cancelled',
         payment_status: 'none',

@@ -5,8 +5,12 @@ Every change a merchant using `@mesub/react` can notice. Versions follow
 may break the API and a patch (0.1.1) never does. Pull request numbers are
 those of Mesub-io/react-sdk.
 
-## Unreleased
+## 0.2.0 (unreleased)
 
+- Ready for free trials, which Mesub does not serve yet: nothing of a trial shows
+  until it does. The fixes below apply at once. A minor because two types grow, `MesubSubscriptionStatus`
+  with `trialing` and `MesubStopReason` with `merchant`: a `switch` of yours
+  that names every value needs the new ones.
 - With `no_charge_until` on a checkout (a customer you let back over what they still
   held), the window says "No payment now", "Mesub will charge you nothing before" that
   date and when the next charge comes, from the review to the receipt. The button reads
@@ -16,13 +20,6 @@ those of Mesub-io/react-sdk.
 - A resume made around the end of a free trial offers what helps, no longer "Try again":
   "Check again" while Mesub cannot date it (`resume_undated`), with nothing new to sign,
   and "Subscribe again", which opens the checkout, once it came too late (`trial_over`).
-
-## 0.2.0 (unreleased)
-
-- Ready for free trials, which Mesub does not serve yet: nothing changes on
-  screen until it does. A minor because two types grow, `MesubSubscriptionStatus`
-  with `trialing` and `MesubStopReason` with `merchant`: a `switch` of yours
-  that names every value needs the new ones.
 - With `trial_days` on a checkout, the window says it is free for that long,
   when the first charge comes and that cancelling before then charges nothing;
   the button reads "Start free trial", and no step says that something is paid.
@@ -62,8 +59,10 @@ those of Mesub-io/react-sdk.
 - Another customer who signs in on that tab sees nothing of that payment and can
   subscribe. An answer that comes in once the window is closed, or the session
   changed, is shown, and `onSubscribed` called, only when your server says the
-  subscription is of whoever is signed in then; otherwise Subscribe opens on it. The
-  README says what the tab keeps, and how to clear it at sign-out.
+  subscription is of whoever is signed in then; otherwise Subscribe opens on it. A
+  window left open while somebody else signs in with a cookie still shows it: key the
+  provider by the customer. The README says what the tab keeps, and how to clear it at
+  sign-out.
 - A submit Mesub has not settled yet (`trial_unverified`: the free trial is on
   Solana, its date not read yet), or a code it added since on a subscription still
   `pending`, is checked again. It used to say that it failed, and offer another try.

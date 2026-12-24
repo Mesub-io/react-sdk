@@ -150,9 +150,9 @@ const count = (days: number) => `${days} ${days === 1 ? 'day' : 'days'}`;
 const free = (days: number) => `Free for ${count(days)}`;
 
 /**
- * Every sentence the widget says of a free trial. "Nothing is charged" is the
- * plan's price: the wallet still pays Solana's deposit and fee on its own
- * screen, so none of these says that signing costs nothing.
+ * Every sentence the widget says of a free trial. Only Mesub's own charges are
+ * promised away: the plan's owner could still pull once on Solana, and the
+ * wallet pays Solana's deposit and fee on its own screen.
  */
 export const TRIAL = {
     /** The price, where a plan with no trial shows its amount. */
@@ -160,8 +160,8 @@ export const TRIAL = {
     after: (price: string, every: string) => `then ${price} ${every}`,
     cancelBefore: (days: number) =>
         days === 1
-            ? 'Cancel anytime before it ends and nothing is charged.'
-            : `Cancel anytime before day ${days} and nothing is charged.`,
+            ? 'Cancel anytime before it ends and Mesub will charge you nothing.'
+            : `Cancel anytime before day ${days} and Mesub will charge you nothing.`,
     /** On the plan's screen only: the wallet is not known yet, and one that comes back has no trial. */
     newOnly: 'For new subscribers',
     /** The plan has a trial and this checkout does not: said, as the first payment is now. */
@@ -175,8 +175,8 @@ export const TRIAL = {
     /** Under a running trial in the list. */
     note: (until: string | null) =>
         until
-            ? `Free trial until ${until}. Cancel before then and nothing is charged.`
-            : 'Free trial. Cancel before it ends and nothing is charged.',
+            ? `Free trial until ${until}. Cancel before then and Mesub will charge you nothing.`
+            : 'Free trial. Cancel before it ends and Mesub will charge you nothing.',
     /** The same with no charge to come, by the plan's end or for a reason not told. */
     noteUncharged: (until: string | null, planEnds: boolean) =>
         !until
@@ -187,15 +187,15 @@ export const TRIAL = {
     /** Its end passed on a page left open: what happened since is not known here. */
     ended: 'Your free trial has ended: the first charge may already have been taken.',
     cancelledNote:
-        'Cancelled during the free trial: nothing is charged. Resume before it ends to keep the subscription.',
+        'Cancelled during the free trial: Mesub will charge you nothing. Resume before it ends to keep the subscription.',
     overNote:
         'Cancelled. Your free trial is over. To come back, subscribe again: the first payment is then taken right away.',
 
     /** The cancel and resume dialogs. */
     cancelling: (until: string | null) =>
         until
-            ? `You keep access until ${until}. Nothing is charged.`
-            : 'It stops now. Nothing is charged.',
+            ? `You keep access until ${until}. Mesub will charge you nothing.`
+            : 'It stops now. Mesub will charge you nothing.',
     cancellingLate:
         'Your free trial has ended: the first charge may already have been taken. Cancelling stops any charge after it.',
     /** Cancelled, and the answer carries a paid period: the charge won. */
@@ -245,12 +245,12 @@ export const STOPPED = {
 /** A cancellation whose server says until when it can be resumed (`resume_until`). */
 export const RESUME = {
     note: (until: string | null, trial: boolean) =>
-        `${trial ? 'Cancelled during the free trial: nothing is charged.' : 'Cancelled.'} ${
+        `${trial ? 'Cancelled during the free trial: Mesub will charge you nothing.' : 'Cancelled.'} ${
             until ? `Resume before ${until} to keep the subscription.` : 'Resume it to keep it.'
         }`,
     /** Too late to resume. Access can still run: its date is told when it does. */
     late: (access: string | null, trial = false) =>
-        `${trial ? 'Cancelled during the free trial: nothing is charged.' : 'Cancelled.'} It can no longer be resumed${
+        `${trial ? 'Cancelled during the free trial: Mesub will charge you nothing.' : 'Cancelled.'} It can no longer be resumed${
             access ? `, and you keep access until ${access}` : ''
         }.`,
 } as const;

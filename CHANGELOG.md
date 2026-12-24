@@ -21,13 +21,13 @@ those of Mesub-io/react-sdk.
   "Check again" while Mesub cannot date it (`resume_undated`), with nothing new to sign,
   and "Subscribe again", which opens the checkout, once it came too late (`trial_over`).
 - With `trial_days` on a checkout, the window says it is free for that long,
-  when the first charge comes and that cancelling before then charges nothing;
+  when the first charge comes and that cancelling before then means Mesub charges nothing;
   the button reads "Start free trial", and no step says that something is paid.
   `onSubscribed` then gets a `trialing` subscription: it exists, nothing is paid.
 - The list and Manage show a trial with its end and a Cancel, and a cancelled
   one for what it is. Periods of a subscription with a trial are counted in
   days, as in the terms. Once the trial's end is past, nothing says any more
-  that nothing is charged, and a cancel that came after the first charge says
+  that Mesub will charge nothing, and a cancel that came after the first charge says
   that it was taken.
 - The plan's screen says a trial is "For new subscribers", as it shows before the
   wallet is known: one that comes back has none, and the next screen says so.

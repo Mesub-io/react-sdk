@@ -51,6 +51,8 @@ export interface ManageProps {
     onRefused?: ((error: MesubClientError) => void) | undefined;
     // From the checkout: settled, and the checkout goes on instead of the done screen.
     onDone?: ((subscription: MesubSubscription) => void) | undefined;
+    // Too late to resume: closes this window for a new checkout. Left out when there is no plan.
+    onSubscribe?: (() => void) | undefined;
 }
 
 type View =
@@ -127,11 +129,49 @@ const messageOf = (error: unknown) =>
 const NOT_YET = ['cancellation_not_landed', 'resume_not_landed', 'close_not_landed'];
 
 /**
+ * It landed around the end of a free trial, and Mesub cannot tell yet on which
+ * side: asked again, never signed again. No word on what may still land.
+ */
+const undated = (message: Failure['message']): Failure => ({
+    step: 'confirming',
+    title: 'Still confirming',
+    message,
+    moved: null,
+    action: 'check',
+    icon: 'wallet',
+});
+
+/** It landed after the free trial ended: coming back is a new checkout. */
+const tooLateToResume = (message: Failure['message']): Failure => ({
+    step: 'confirming',
+    title: 'Too late to resume',
+    message,
+    moved: null,
+    action: 'subscribe',
+    icon: 'wallet',
+});
+
+/** The same two, said as another resume is asked for: the wallet made that one itself. */
+function resumedAlready(action: MesubAction, error: unknown): Failure | null {
+    if (action !== 'resume' || !(error instanceof MesubClientError)) return null;
+    if (error.code === 'resume_undated') return undated(error.message);
+    return error.code === 'subscription_stopped' ? tooLateToResume(error.message) : null;
+}
+
+/**
  * What a confirm that settled nothing comes to, by its `reason_code`, never by
  * its sentence. A code this version does not know is Mesub's sentence, and Try again.
  */
 function unsettled(action: MesubAction, settled: Settled): Failure {
     const code = settled.reason_code;
+    if (action === 'resume') {
+        if (code === 'resume_undated') return undated(settled.reason);
+        if (code === 'trial_over') return tooLateToResume(settled.reason);
+        // Mesub settled it on its own since the last check, as too late.
+        if (settled.subscription.stop_reason === 'trial_over') {
+            return tooLateToResume(TRIAL.resumingLate);
+        }
+    }
     // Its blockhash ran out before it landed: nothing changed, and a new one is built.
     if (code === 'transaction_expired') {
         return {
@@ -351,6 +391,7 @@ export function Manage({
     onChanged,
     onRefused,
     onDone,
+    onSubscribe,
 }: ManageProps) {
     const { api, chain, plan: readPlan, openInWalletUrl } = useMesubInternal();
     const wallets = useWallets();
@@ -502,6 +543,11 @@ export function Manage({
             const final = refused && (error.status !== 429 || bounded(error));
             // Done elsewhere since the list was read: Mesub recorded it as it refused, so read again.
             if (refused && error.status === 409) latest.current.onChanged(null);
+            const already = resumedAlready(action, error);
+            if (already) {
+                fail(already, signer);
+                return;
+            }
             if (final && latest.current.onRefused) {
                 latest.current.onRefused(error);
                 return;
@@ -628,7 +674,7 @@ export function Manage({
             if (!current()) return;
             if (settled.reason) {
                 const failure = unsettled(action, settled);
-                fail(failure, signer, failure.moved === 'pending' ? signature : null);
+                fail(failure, signer, failure.action === 'check' ? signature : null);
                 return;
             }
             if (latest.current.onDone) latest.current.onDone(settled.subscription);
@@ -684,7 +730,7 @@ export function Manage({
             if (!current()) return;
             if (settled.reason) {
                 const failure = unsettled(action, settled);
-                lost.current = failure.moved === 'pending';
+                lost.current = failure.action === 'check';
                 fail(failure, signer, null, undefined, lost.current ? signed : null);
                 return;
             }
@@ -760,7 +806,12 @@ export function Manage({
             onBack: toConfirm,
         });
     } else if (view.name === 'failed') {
-        const { failure, signer, signature, signed } = view;
+        const { signer, signature, signed } = view;
+        // With no plan to open, nothing is offered but to close.
+        const failure: Failure =
+            view.failure.action === 'subscribe' && !onSubscribe
+                ? { ...view.failure, action: 'close' }
+                : view.failure;
         screen = failureScreen({
             failure,
             titleId,
@@ -772,6 +823,7 @@ export function Manage({
             busy: checking,
             onAct: (next) => {
                 if (next === 'close') onClose();
+                else if (next === 'subscribe') onSubscribe?.();
                 else if (next === 'check' && signer && signature) {
                     void checkAgain(signer, { signature });
                 } else if (next === 'check' && signer && signed) {

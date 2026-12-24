@@ -7,18 +7,27 @@ those of Mesub-io/react-sdk.
 
 ## 0.2.0 (unreleased)
 
-- Ready for free trials, which Mesub does not serve yet: nothing changes on
-  screen until it does. A minor because two types grow, `MesubSubscriptionStatus`
+- Ready for free trials, which Mesub does not serve yet: nothing of a trial shows
+  until it does. The fixes below apply at once. A minor because two types grow, `MesubSubscriptionStatus`
   with `trialing` and `MesubStopReason` with `merchant`: a `switch` of yours
   that names every value needs the new ones.
+- With `no_charge_until` on a checkout (a customer you let back over what they still
+  held), the window says "No payment now", "Mesub will charge you nothing before" that
+  date and when the next charge comes, from the review to the receipt. The button reads
+  "Sign and subscribe", no longer "Sign and pay 10 USDC". `onSubscribed` and
+  `subscribe()` then give a subscription with `no_charge_until`: nothing was paid, even
+  when its `status` is `active`.
+- A resume made around the end of a free trial offers what helps, no longer "Try again":
+  "Check again" while Mesub cannot date it (`resume_undated`), with nothing new to sign,
+  and "Subscribe again", which opens the checkout, once it came too late (`trial_over`).
 - With `trial_days` on a checkout, the window says it is free for that long,
-  when the first charge comes and that cancelling before then charges nothing;
+  when the first charge comes and that cancelling before then means Mesub charges nothing;
   the button reads "Start free trial", and no step says that something is paid.
   `onSubscribed` then gets a `trialing` subscription: it exists, nothing is paid.
 - The list and Manage show a trial with its end and a Cancel, and a cancelled
   one for what it is. Periods of a subscription with a trial are counted in
   days, as in the terms. Once the trial's end is past, nothing says any more
-  that nothing is charged, and a cancel that came after the first charge says
+  that Mesub will charge nothing, and a cancel that came after the first charge says
   that it was taken.
 - The plan's screen says a trial is "For new subscribers", as it shows before the
   wallet is known: one that comes back has none, and the next screen says so.
@@ -50,8 +59,10 @@ those of Mesub-io/react-sdk.
 - Another customer who signs in on that tab sees nothing of that payment and can
   subscribe. An answer that comes in once the window is closed, or the session
   changed, is shown, and `onSubscribed` called, only when your server says the
-  subscription is of whoever is signed in then; otherwise Subscribe opens on it. The
-  README says what the tab keeps, and how to clear it at sign-out.
+  subscription is of whoever is signed in then; otherwise Subscribe opens on it. A
+  window left open while somebody else signs in with a cookie still shows it: key the
+  provider by the customer. The README says what the tab keeps, and how to clear it at
+  sign-out.
 - A submit Mesub has not settled yet (`trial_unverified`: the free trial is on
   Solana, its date not read yet), or a code it added since on a subscription still
   `pending`, is checked again. It used to say that it failed, and offer another try.

@@ -57,12 +57,15 @@ import {
 import {
     checkoutRefusal,
     checkoutWords,
+    NO_CHARGE,
+    noChargeOf,
     firstChargeAt,
     nextChargeAt,
     resumable,
     termsCadence,
     TRIAL,
     trialDays,
+    type NoCharge,
 } from './trial';
 import type { MesubPlan, MesubSubscription, PreparedSubscription, Settled } from './types';
 import {
@@ -116,6 +119,8 @@ type View =
           single: boolean;
           // The days of the free trial the terms give, 0 for none.
           trial: number;
+          // Set when they pay nothing before a date, trial aside.
+          noCharge: NoCharge | null;
           notice: string | null;
       }
     | { name: 'submitting'; signature: string | null; notice?: string }
@@ -128,6 +133,7 @@ type View =
           cancelUrl: string | null;
           single: boolean;
           trial: number;
+          noCharge: NoCharge | null;
       }
     | {
           name: 'failed';
@@ -136,6 +142,7 @@ type View =
           signature: string | null;
           // The days of the trial of what was submitted, 0 for none.
           trial: number;
+          noCharge: NoCharge | null;
           // Resuming or closing the one that blocks failed: Try again does that again.
           blocked?: Blocked;
       }
@@ -209,7 +216,14 @@ function dying(prepared: PreparedSubscription): boolean {
  * once it exists; before, and for terms that name no amount, the plan's end
  * against its period does.
  */
-function singleCharge(plan: MesubPlan, trial: number, terms?: string): boolean {
+function singleCharge(
+    plan: MesubPlan,
+    trial: number,
+    terms?: string,
+    noCharge: NoCharge | null = null,
+): boolean {
+    // None to come reads as one does: nothing after it, and access to the plan's end.
+    if (noCharge) return noCharge.planEnds !== null;
     return (
         (terms === undefined ? null : termsSingleCharge(terms)) ??
         chargedOnce(plan, Date.now(), trial)
@@ -448,7 +462,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         signer: Signer | null,
         signature: string | null = null,
         blocked?: Blocked,
-        trial = 0,
+        of?: Sent,
     ) {
         setView({
             name: 'failed',
@@ -459,7 +473,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                     : failure,
             signer,
             signature,
-            trial,
+            trial: of?.trial ?? 0,
+            noCharge: of?.noCharge ?? null,
             ...(blocked && { blocked }),
         });
     }
@@ -488,7 +503,12 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         // Still on its way: the same answer is waited for, and told even once closed. Else sent
         // again on a click only.
         if (before.answer) void submit();
-        else if (current()) pending(before, 'Still confirming', checkoutWords(before.trial).before);
+        else if (current())
+            pending(
+                before,
+                'Still confirming',
+                checkoutWords(before.trial, before.noCharge).before,
+            );
     }
 
     /** Whose a send is, by what the one signed in now can read. */
@@ -516,7 +536,11 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         handed.theirs = whose === 'theirs';
         if (whose === 'another' && current()) toPlan();
         if (whose === 'unknown' && current()) {
-            pending(handed, 'Still confirming', checkoutWords(handed.trial).before);
+            pending(
+                handed,
+                'Still confirming',
+                checkoutWords(handed.trial, handed.noCharge).before,
+            );
         }
         return handed.theirs;
     }
@@ -537,7 +561,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             held.signer,
             linkOf(held),
             undefined,
-            held.trial,
+            held,
         );
     }
 
@@ -671,7 +695,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         // A second click finds the review gone: nothing is prepared or signed twice.
         if (shown.current.name !== 'review' || shown.current.prepared !== prepared) return;
         const trial = trialDays(prepared);
-        const single = singleCharge(plan, trial, prepared.terms.message);
+        const noCharge = noChargeOf(prepared, plan);
+        const single = singleCharge(plan, trial, prepared.terms.message, noCharge);
         const current = begin();
         // Never sign stale terms: ask the server again, and show what it answers.
         if (!wrongClock.current && expired(prepared)) {
@@ -679,7 +704,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             return;
         }
 
-        setView({ name: 'signing', signer, what: 'terms', single, trial, notice: null });
+        setView({ name: 'signing', signer, what: 'terms', single, trial, noCharge, notice: null });
         let termsSignature;
         try {
             termsSignature = await signText(signer, prepared.terms.message);
@@ -695,7 +720,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         }
 
         // A transaction lives 150 blocks from when it is built: built now, not while the terms were read.
-        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice: null });
+        setView({ name: 'signing', signer, what: 'fresh', single, trial, noCharge, notice: null });
         let latest;
         try {
             // An older server has no such route: the transaction held is signed.
@@ -710,7 +735,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             setView({ name: 'review', signer, prepared: latest, notice: FRESH_TERMS });
             return;
         }
-        await pay(signer, latest, termsSignature, single, trial, null);
+        await pay(signer, latest, termsSignature, { single, trial, noCharge }, null);
     }
 
     /** Has the transaction signed, and submits it with the terms signature held. */
@@ -718,12 +743,11 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         signer: Signer,
         held: PreparedSubscription,
         termsSignature: string,
-        single: boolean,
-        trial: number,
+        signedFor: Pick<Sent, 'single' | 'trial'> & { noCharge: NoCharge | null },
         notice: string | null,
     ) {
         const current = begin();
-        setView({ name: 'signing', signer, what: 'transaction', single, trial, notice });
+        setView({ name: 'signing', signer, what: 'transaction', ...signedFor, notice });
         let signed;
         try {
             // Signed, not sent: Mesub co-signs and sends it.
@@ -741,8 +765,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             payer: signer.account.address,
             signature: signed.signature,
             cancelUrl: termsCancelUrl(held.terms.message),
-            single,
-            trial,
+            ...signedFor,
             terms: held.terms.message,
             asked: Date.now(),
             lost: false,
@@ -764,7 +787,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
 
     // Its blockhash died before Mesub sent it: a new transaction for the same subscription, never a new one.
     async function renew(handed: Sent, current: () => boolean) {
-        const { id, signer, single, trial } = handed;
+        const { id, signer, single, trial, noCharge = null } = handed;
         const [notice, noticeTerms, when] = sentOnce.current
             ? [NOT_LANDED, NOT_LANDED_TERMS, 'before it landed']
             : [EXPIRED, EXPIRED_TERMS, 'before it could be sent'];
@@ -790,7 +813,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             return;
         }
 
-        setView({ name: 'signing', signer, what: 'fresh', single, trial, notice });
+        setView({ name: 'signing', signer, what: 'fresh', single, trial, noCharge, notice });
         let latest;
         try {
             latest = await fresh(id);
@@ -808,7 +831,8 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
             setView({ name: 'review', signer, prepared: latest, notice: noticeTerms });
             return;
         }
-        await pay(signer, latest, handed.signed.terms_signature, single, trial, notice);
+        const signedFor = { single, trial, noCharge };
+        await pay(signer, latest, handed.signed.terms_signature, signedFor, notice);
     }
 
     // Also "Check again": Mesub recognises what it already co-signed and answers from the chain.
@@ -851,7 +875,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
 
     /** Mesub said what became of it. */
     async function answered(handed: Sent, settled: Settled, current: () => boolean) {
-        const words = checkoutWords(handed.trial);
+        const words = checkoutWords(handed.trial, handed.noCharge);
         const { reason, reason_code: code, subscription } = settled;
         if (!reason) {
             made(handed, subscription, current);
@@ -908,7 +932,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
 
     /** Something landed, and not what was asked for: no promise on the money, nor another try. */
     function odd(handed: Sent, said: string) {
-        const words = checkoutWords(handed.trial);
+        const words = checkoutWords(handed.trial, handed.noCharge);
         fail(
             {
                 step: 'confirming',
@@ -943,8 +967,11 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
     }
 
     /** The subscription exists: shown first, then told, even once closed. */
-    function made(handed: Sent, subscription: MesubSubscription, current: () => boolean) {
+    function made(handed: Sent, served: MesubSubscription, current: () => boolean) {
         dropSend(place, handed);
+        const { noCharge = null } = handed;
+        // Its status does not tell whether it paid: said to the page that is told of it.
+        const subscription = noCharge ? { ...served, no_charge_until: noCharge.until } : served;
         // Known long after, maybe: one that gives no access is not told as a new subscription.
         if (subscription.access === false) {
             if (current()) noAccess(handed, subscription);
@@ -960,6 +987,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 cancelUrl: handed.cancelUrl,
                 single: handed.single,
                 trial: handed.trial,
+                noCharge,
             });
         }
         if (handed.told) return;
@@ -981,7 +1009,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
         current: () => boolean,
         again: boolean,
     ) {
-        const words = checkoutWords(handed.trial);
+        const words = checkoutWords(handed.trial, handed.noCharge);
         const code = error instanceof MesubClientError ? error.code : null;
         if (code === 'transaction_expired' && !handed.lost) {
             dropSend(place, handed);
@@ -1148,6 +1176,7 @@ export function Checkout({ plan: slug, onClose, onState, onSubscribed, onChanged
                 onChanged={() => latest.current.onChanged?.()}
                 onRefused={(error) => stuck(blocked, error)}
                 onDone={view.way.action === 'close' ? () => closed(blocked.signer) : undefined}
+                onSubscribe={() => void prepare(blocked.signer)}
             />
         );
     }
@@ -1257,7 +1286,7 @@ function outcomeScreen({
             titleId,
             icon: failure.icon === 'wallet' ? signer?.wallet.icon : logo,
             safe: SAFE,
-            pending: checkoutWords(view.trial).pending,
+            pending: checkoutWords(view.trial, view.noCharge).pending,
             signature: view.signature,
             chain,
             busy: checking,
@@ -1292,7 +1321,8 @@ function outcomeScreen({
         };
     }
     if (view.name === 'subscribed') {
-        const words = checkoutWords(view.subscription.status === 'trialing' ? 1 : 0);
+        const trialing = view.subscription.status === 'trialing';
+        const words = checkoutWords(trialing ? 1 : 0, view.noCharge);
         return {
             step: 'subscribed',
             view: 'subscribed',
@@ -1300,6 +1330,7 @@ function outcomeScreen({
                 <>
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
+                    {view.noCharge ? <p>{NO_CHARGE.note(view.noCharge)}</p> : null}
                     <button type="button" data-mesub-done="" onClick={onClose}>
                         Done
                     </button>
@@ -1383,18 +1414,25 @@ function stageScreen(props: {
               : trialDays(plan);
     // Once settled, Mesub's own answer wins: an `active` one was paid, a `trialing` one was not.
     const settled = view.name === 'subscribed' ? view.subscription.status : null;
-    const trialing = settled === 'trialing' || (trial > 0 && settled !== 'active');
-    const words = checkoutWords(trialing ? Math.max(trial, 1) : 0);
+    // A return that pays nothing is told as such, the end of a trial included.
+    const noCharge =
+        view.name === 'review'
+            ? noChargeOf(view.prepared, plan)
+            : view.name === 'signing' || view.name === 'subscribed'
+              ? view.noCharge
+              : null;
+    const trialing = !noCharge && (settled === 'trialing' || (trial > 0 && settled !== 'active'));
+    const words = checkoutWords(trialing ? Math.max(trial, 1) : 0, noCharge);
     // The terms once they are on screen or signed, the plan before.
     const single =
         view.name === 'review'
-            ? singleCharge(plan, trial, view.prepared.terms.message)
+            ? singleCharge(plan, trial, view.prepared.terms.message, noCharge)
             : view.name === 'signing' || view.name === 'subscribed'
               ? view.single
               : singleCharge(plan, trial);
     const every = single
         ? 'once'
-        : trialing
+        : trialing || noCharge
           ? termsCadence(plan.period_hours)
           : cadence(plan.period_hours);
     const merchant = (
@@ -1542,6 +1580,7 @@ function stageScreen(props: {
                     <Hero kind="check" />
                     <h2 id={titleId}>{words.done}</h2>
                     <p title={exact}>{words.summary(plan.name, price, every)}</p>
+                    {noCharge ? <p>{NO_CHARGE.note(noCharge)}</p> : null}
                     <dl data-mesub-summary="">
                         {freeUntil ? (
                             <div data-mesub-row="">
@@ -1551,10 +1590,14 @@ function stageScreen(props: {
                         ) : null}
                         <div data-mesub-row="">
                             <dt>{trialing ? TRIAL.firstCharge : 'Paid today'}</dt>
-                            <dd title={exact}>
-                                {price}
-                                {planUsd(plan) ? <small>{planUsd(plan)}</small> : null}
-                            </dd>
+                            {noCharge ? (
+                                <dd>{NO_CHARGE.today}</dd>
+                            ) : (
+                                <dd title={exact}>
+                                    {price}
+                                    {planUsd(plan) ? <small>{planUsd(plan)}</small> : null}
+                                </dd>
+                            )}
                         </div>
                         {nextCharge ? (
                             <div data-mesub-row="">
@@ -1639,10 +1682,10 @@ function stageScreen(props: {
         const nextCharge =
             trial > 0
                 ? firstChargeAt(terms.message, trial)
-                : nextChargeAt(terms.message, plan.period_hours);
+                : (noCharge?.until ?? nextChargeAt(terms.message, plan.period_hours));
         // Nor a date past the plan's end, whatever the terms say: the row would promise a charge.
         const pastEnd = noChargeAt(Date.parse(nextCharge) - END_MARGIN_MS, plan.ends_at);
-        const chargedAgain = trial > 0 || (!single && !pastEnd);
+        const chargedAgain = noCharge ? !noCharge.planEnds : trial > 0 || (!single && !pastEnd);
         // What the transaction ends besides, in the words signed: never only behind the toggle.
         const endsOthers = termsEndsOthers(terms.message);
         return {
@@ -1653,14 +1696,20 @@ function stageScreen(props: {
                 <>
                     {merchant}
                     <h2 id={titleId}>{plan.name}</h2>
-                    <Price plan={plan} every={every} single={single} trial={trial} />
+                    <Price
+                        plan={plan}
+                        every={every}
+                        single={single}
+                        trial={trial}
+                        noCharge={noCharge}
+                    />
                     {view.notice ? (
                         <p data-mesub-notice="" role="status">
                             {view.notice}
                         </p>
                     ) : null}
                     {/* The plan's screen promised one: a return, or this checkout, has none. */}
-                    {trial === 0 && trialDays(plan) > 0 ? (
+                    {trial === 0 && !noCharge && trialDays(plan) > 0 ? (
                         <p data-mesub-notice="" role="status">
                             {TRIAL.notThisTime}
                         </p>
@@ -1728,17 +1777,19 @@ function stageScreen(props: {
                     {/* Last before the button: what clicking it starts. */}
                     <p data-mesub-footnote="">
                         {words.approvals(wallet.name)}{' '}
-                        {trial > 0
-                            ? TRIAL.cancelBefore(trial)
-                            : single
-                              ? 'Nothing more is charged.'
-                              : 'Cancel anytime.'}
+                        {noCharge
+                            ? `${NO_CHARGE.note(noCharge)} Cancel anytime.`
+                            : trial > 0
+                              ? TRIAL.cancelBefore(trial)
+                              : single
+                                ? 'Nothing more is charged.'
+                                : 'Cancel anytime.'}
                     </p>
                     <button
                         type="button"
                         data-mesub-submit=""
                         title={exact}
-                        data-mesub-fit={trial > 0 ? undefined : fit(price)}
+                        data-mesub-fit={trial > 0 || noCharge ? undefined : fit(price)}
                         onClick={() => props.onSign(view.signer, view.prepared)}
                     >
                         {words.go(price)}
@@ -1793,6 +1844,7 @@ function stageScreen(props: {
                         ? 'Step 1 of 2: a message, it moves nothing.'
                         : words.step2(price, every, single)}
                 </p>
+                {noCharge ? <p>{NO_CHARGE.note(noCharge)}</p> : null}
                 {notice}
                 <button type="button" data-mesub-cancel="" onClick={props.onClose}>
                     Cancel

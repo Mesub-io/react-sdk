@@ -4,7 +4,7 @@ import { INSTALL_ICONS } from './brand';
 import type { DialogScreen } from './dialog';
 import { briefPrice, explorerUrl, fit, planUsd, tokenOf, unverifiedNote } from './format';
 import { onMobile, openInWalletLinks } from './mobile';
-import { TRIAL } from './trial';
+import { NO_CHARGE, TRIAL, type NoCharge } from './trial';
 import type { MesubPlan } from './types';
 import {
     isSolanaWallet,
@@ -95,6 +95,7 @@ export function Price({
     every,
     single,
     trial,
+    noCharge = null,
     offered = false,
 }: {
     plan: Token & Pick<MesubPlan, 'amount_display' | 'amount_usd'>;
@@ -102,6 +103,8 @@ export function Price({
     single: boolean;
     // The days of its free trial, 0 for none: they come first, the amount after.
     trial: number;
+    // This checkout pays nothing before a date: said first, the amount after when one comes.
+    noCharge?: NoCharge | null;
     // Before the wallet is known: the trial is said to be for new subscribers.
     offered?: boolean;
 }) {
@@ -112,7 +115,14 @@ export function Price({
     return (
         <p data-mesub-price="">
             {/* Short where it can be, the exact amount on hover; a long one shrinks. */}
-            {trial > 0 ? (
+            {noCharge ? (
+                <>
+                    <strong data-mesub-fit={fit(NO_CHARGE.price)}>{NO_CHARGE.price}</strong>
+                    {noCharge.planEnds ? null : (
+                        <span title={price.title}>{TRIAL.after(price.text, every)}</span>
+                    )}
+                </>
+            ) : trial > 0 ? (
                 <>
                     <strong data-mesub-fit={fit(TRIAL.free(trial))}>{TRIAL.free(trial)}</strong>
                     <span title={price.title}>{TRIAL.after(price.text, every)}</span>
@@ -127,7 +137,9 @@ export function Price({
                     <span>{every}</span>
                 </>
             )}
-            {usd ? <small data-mesub-usd="">{single ? usd : `${usd} ${every}`}</small> : null}
+            {usd && !noCharge?.planEnds ? (
+                <small data-mesub-usd="">{single ? usd : `${usd} ${every}`}</small>
+            ) : null}
             {note ? (
                 <small data-mesub-unverified="" title={plan.mint}>
                     {note}
@@ -387,7 +399,7 @@ export interface Failure {
     // Leads to another wallet all the same, with nothing said of the money.
     back?: boolean;
     // The one primary action.
-    action: 'retry' | 'check' | 'close' | 'wallet';
+    action: 'retry' | 'check' | 'close' | 'wallet' | 'subscribe';
     // The wallet's icon where the wallet failed, the merchant's elsewhere.
     icon: 'wallet' | 'merchant';
 }
@@ -396,6 +408,7 @@ const PRIMARY: Record<Exclude<Failure['action'], 'close'>, string> = {
     retry: 'Try again',
     check: 'Check again',
     wallet: 'Use another wallet',
+    subscribe: 'Subscribe again',
 };
 
 export function failureScreen({

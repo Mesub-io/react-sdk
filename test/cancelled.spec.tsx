@@ -79,13 +79,16 @@ const closeOf = (dialog: HTMLElement) =>
         .getAllByRole('button', { name: 'Close' })
         .find((button) => button.textContent === 'Close')!;
 
+/** What the refusal is titled: one that a resume mends is no refusal to its reader. */
+const REFUSED = /^(Cannot subscribe|Your subscription is cancelled)$/;
+
 /** Subscribe, Continue, the wallet: up to what `POST /subscriptions` answers. */
 async function toRefusal() {
     fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Continue with a wallet' }));
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Fake Wallet' }));
-    await within(dialog).findByRole('heading', { name: 'Cannot subscribe' });
+    await within(dialog).findByRole('heading', { name: REFUSED });
     return dialog;
 }
 
@@ -101,6 +104,9 @@ describe('a checkout refused for a cancelled subscription', () => {
         });
 
         const dialog = await toRefusal();
+        expect(
+            within(dialog).getByRole('heading', { name: 'Your subscription is cancelled' }),
+        ).toBeTruthy();
         expect(within(dialog).getByRole('alert').textContent).toBe(RESUMABLE);
         expect(within(dialog).getByText('Nothing was charged.')).toBeTruthy();
         expect(closeOf(dialog)).toBeTruthy();
@@ -369,7 +375,9 @@ describe('a checkout refused for a cancelled subscription', () => {
             expect(within(dialog).queryByRole('button', { name: button })).toBeNull(),
         );
         expect(
-            await within(dialog).findByRole('heading', { name: 'Cannot subscribe' }),
+            await within(dialog).findByRole('heading', {
+                name: 'Cannot subscribe',
+            }),
         ).toBeTruthy();
         expect(within(dialog).getByRole('alert').textContent).toBe(words);
         expect(closeOf(dialog)).toBeTruthy();

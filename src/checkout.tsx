@@ -1465,7 +1465,9 @@ function stageScreen(props: {
             body: (
                 <>
                     <Hero kind="error" icon={plan.logo_url} />
-                    <h2 id={titleId}>Cannot subscribe</h2>
+                    <h2 id={titleId}>
+                        {resume ? 'Your subscription is cancelled' : 'Cannot subscribe'}
+                    </h2>
                     <p role="alert" data-mesub-error="">
                         {view.error.message}
                     </p>

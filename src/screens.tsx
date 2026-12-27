@@ -9,30 +9,13 @@ import type { MesubPlan } from './types';
 import {
     isSolanaWallet,
     lacking,
+    lastWallet,
     ranked,
     signsOnly,
     usable,
     type Purpose,
     type SolanaChain,
 } from './wallet';
-
-const LAST_WALLET_KEY = 'mesub:last-wallet';
-
-function lastWallet(): string | null {
-    try {
-        return localStorage.getItem(LAST_WALLET_KEY);
-    } catch {
-        return null;
-    }
-}
-
-export function rememberWallet(name: string) {
-    try {
-        localStorage.setItem(LAST_WALLET_KEY, name);
-    } catch {
-        // Storage refused: the badge is a nicety.
-    }
-}
 
 export function Hero({ kind, icon }: { kind: string; icon?: string | null | undefined }) {
     return (

@@ -110,6 +110,8 @@ those of Mesub-io/react-sdk.
 - The README's `fetch` example is kept in `useCallback`: written in place, it has
   everything read again at each render. On a page that renders faster than your
   server answers, a list then stays on "Loading".
+- When two wallets in the browser hold the same address, Cancel, Resume and Close open
+  the one last picked on your site, no longer the one installed first.
 
 ## 0.1.6 (2026-12-15)
 

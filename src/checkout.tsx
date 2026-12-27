@@ -37,7 +37,6 @@ import {
     Hero,
     Merchant,
     Price,
-    rememberWallet,
     signedOutScreen,
     walletScreen,
     type Failure,
@@ -70,6 +69,7 @@ import {
 import type { MesubPlan, MesubSubscription, PreparedSubscription, Settled } from './types';
 import {
     connectAccounts,
+    rememberWallet,
     signOnly,
     signText,
     WalletError,

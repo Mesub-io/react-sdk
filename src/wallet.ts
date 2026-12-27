@@ -143,9 +143,29 @@ export async function connectAccounts(
     return accounts.filter((account) => account.chains.some(isSolana));
 }
 
+const LAST_WALLET_KEY = 'mesub:last-wallet';
+
+/** The wallet last picked on this site, by name. Null when none was, or storage is refused. */
+export function lastWallet(): string | null {
+    try {
+        return localStorage.getItem(LAST_WALLET_KEY);
+    } catch {
+        return null;
+    }
+}
+
+export function rememberWallet(name: string) {
+    try {
+        localStorage.setItem(LAST_WALLET_KEY, name);
+    } catch {
+        // Storage refused: the next pick is only offered in another order.
+    }
+}
+
 /**
  * The installed wallet already showing `address` to this site, asked silently:
  * a wallet that is not authorised here shows no prompt. Null when none does.
+ * Two wallets can hold one address: the one last picked here is asked first.
  */
 export async function findConnected(
     wallets: readonly UiWallet[],
@@ -153,11 +173,14 @@ export async function findConnected(
     purpose: Purpose,
 ): Promise<Signer | null> {
     const shows = (wallet: UiWallet) => wallet.accounts.some((entry) => entry.address === address);
+    const last = lastWallet();
+    const picked = (wallet: UiWallet) => wallet.name === last;
     // To manage, a wallet that can send is asked before one that can only sign, whichever shows it.
     const capable = ranked(
         wallets
             .filter((wallet) => usable(wallet, purpose))
-            .sort((a, b) => Number(shows(b)) - Number(shows(a))),
+            .sort((a, b) => Number(shows(b)) - Number(shows(a)))
+            .sort((a, b) => Number(picked(b)) - Number(picked(a))),
         purpose,
     );
 

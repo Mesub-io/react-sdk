@@ -57,6 +57,12 @@ app.use(
 );
 ```
 
+Always give `external_id` to a customer who has an account with you, from a session
+you verified, always the same one: not their email, and never a fixed value. It is
+how Mesub knows them on another wallet: a plan then gives them one free trial, one
+you stopped stays out, and they cannot pay twice while a payment waits for its
+confirmation.
+
 In your app, once:
 
 ```tsx
@@ -184,6 +190,11 @@ function Buy() {
 `subscribe()` resolves when the dialog closes: with the subscription, or null
 when it did not go through. The hook also gives `subscription` and
 `signature`, the transaction's id when the wallet is its first signer.
+
+A subscription made is not always a payment. Nothing was paid when its `status` is
+`trialing`, nor when it has a `no_charge_until`: a customer you let back over what they
+still held, whom Mesub charges nothing before that date. That field is only on what
+`onSubscribed`, `subscribe()` and the hook give, never on a subscription read later.
 
 ## Manage
 
@@ -401,6 +412,8 @@ for (const key of Object.keys(sessionStorage)) {
   `nothing_landed` on submit, or `cancellation_not_landed`,
   `resume_not_landed` and `close_not_landed` on a confirm: the transaction may
   still land, so it says so and offers Check again, which sends nothing new.
+  `resume_undated`, on a resume made around the end of a free trial: Check again too.
+  `trial_over`, on one made after it: Subscribe again, which opens the checkout.
   `transaction_failed`: nothing was charged, and Try again. A code that says a
   payment did land (`earlier_subscription_running`, `subscription_remade`,
   `subscription_mismatch`): Mesub's reason and whom to contact, with no other

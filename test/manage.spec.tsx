@@ -674,6 +674,25 @@ describe('the wallet that pays', () => {
         expect(wallet.signAndSendTransaction).toHaveBeenCalledTimes(1);
     });
 
+    it.each(['Backpack', 'Phantom'])(
+        'signs with the wallet last picked here when two hold the address, %s installed first',
+        async (first) => {
+            localStorage.setItem('mesub:last-wallet', 'Phantom');
+            const { wallet } = setup({ wallet: { name: first } });
+            const second = registerWallet({
+                name: first === 'Phantom' ? 'Backpack' : 'Phantom',
+                connected: true,
+            });
+            const [phantom, backpack] = first === 'Phantom' ? [wallet, second] : [second, wallet];
+
+            const dialog = await start('Cancel');
+            await within(dialog).findByRole('heading', { name: 'Subscription cancelled' });
+
+            expect(phantom.signAndSendTransaction).toHaveBeenCalledTimes(1);
+            expect(backpack.signAndSendTransaction).not.toHaveBeenCalled();
+        },
+    );
+
     it('asks which wallet when one never answers the silent connect', async () => {
         const { wallet } = setup();
         wallet.connect.mockReturnValueOnce(new Promise(() => undefined));

@@ -1,6 +1,7 @@
 import { unsaid, type MesubApi } from './api';
 import { MesubClientError } from './errors';
 import type { MesubSubscriptionStatus, Settled } from './types';
+import type { NoCharge } from './trial';
 import type { Signer } from './wallet';
 
 /** What was handed to submit, until its outcome is known. "Check again" sends exactly that. */
@@ -16,6 +17,8 @@ export interface Sent {
     single: boolean;
     // The days of the free trial they gave, 0 for none.
     trial: number;
+    // Set when they pay nothing before a date. Absent from what an older version stored.
+    noCharge?: NoCharge | null;
     // The message `terms_signature` is over: other terms need another signature.
     terms: string;
     // When it was last sent, on this clock.
@@ -57,9 +60,12 @@ export function keepSend(place: string, sent: Sent): void {
     sends.set(place, sent);
     try {
         const { id, signed, payer, signature, cancelUrl, single, trial, terms } = sent;
-        const { asked, termsOver } = sent;
+        const { noCharge, asked, termsOver } = sent;
         const kept = { id, signed, payer, signature, cancelUrl, single, trial, terms };
-        sessionStorage.setItem(PREFIX + place, JSON.stringify({ ...kept, asked, termsOver }));
+        sessionStorage.setItem(
+            PREFIX + place,
+            JSON.stringify({ ...kept, noCharge, asked, termsOver }),
+        );
         sent.stored = true;
     } catch {
         // Storage refused: kept as long as the page is.

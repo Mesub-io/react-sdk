@@ -125,6 +125,12 @@ export function MesubProvider({
         setOpen(null);
     }, []);
 
+    // From a resume that came too late: that window closes, and the checkout of its plan opens.
+    const subscribeAgain = (plan: string) => {
+        close();
+        void subscribe({ plan, onState: () => undefined, onSubscribed: () => undefined });
+    };
+
     const value = useMemo<MesubInternal>(
         () => ({
             api,
@@ -183,6 +189,11 @@ export function MesubProvider({
                     action={open.request.action}
                     onChanged={(changed) => settled(open.request, changed)}
                     onClose={close}
+                    onSubscribe={
+                        open.request.subscription.plan
+                            ? subscribeAgain.bind(null, open.request.subscription.plan)
+                            : undefined
+                    }
                 />
             ) : null}
         </MesubContext.Provider>

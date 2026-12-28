@@ -48,7 +48,7 @@ function trialTerms(days: number, at: string, single = false): string {
     return [
         'Mesub: the terms of the subscription you are about to sign.',
         ...(single ? ['Amount: 10 USDC, a single charge'] : ['Amount: 10 USDC every 30 days']),
-        `Free trial: ${days} days. Cancel before it ends and nothing is charged`,
+        `Free trial: ${days} days. Cancel before it ends and Mesub will charge you nothing`,
         ...(single
             ? [`Single charge: 10 USDC when the trial ends, on ${when} at the earliest`]
             : [
@@ -156,7 +156,7 @@ describe('a checkout that starts a free trial', () => {
         await heading('Pro');
         expect(said()).toContain('Free for 7 days');
         expect(said()).toContain('then 10 USDC every 30 days');
-        expect(said()).toContain('Cancel anytime before day 7 and nothing is charged.');
+        expect(said()).toContain('Cancel anytime before day 7 and Mesub will charge you nothing.');
         // Before the wallet is known: one that comes back has no trial.
         expect(screen.getByText('For new subscribers')).toBeTruthy();
         expect(said()).not.toMatch(PAID_WORDS);
@@ -165,13 +165,13 @@ describe('a checkout that starts a free trial', () => {
         expect(said()).not.toContain('For new subscribers');
         expect(rows()).toEqual(['Pays from: Wa11…1111', `First charge: ${moment(ends)}`]);
         expect(said()).toContain(
-            'Two approvals in Fake Wallet: the terms, then the subscription. Cancel anytime before day 7 and nothing is charged.',
+            'Two approvals in Fake Wallet: the terms, then the subscription. Cancel anytime before day 7 and Mesub will charge you nothing.',
         );
         expect(said()).not.toMatch(PAID_WORDS);
         // The terms are the message's own lines.
         const terms = screen.getByRole('dialog').querySelector('[data-mesub-terms]')!;
         expect(terms.textContent).toContain(
-            'Free trial7 days. Cancel before it ends and nothing is charged',
+            'Free trial7 days. Cancel before it ends and Mesub will charge you nothing',
         );
         expect(terms.textContent).toContain('First charge10 USDC when the trial ends, on ');
         expect(terms.textContent).toContain('Then10 USDC every 30 days, until you cancel');
@@ -230,7 +230,7 @@ describe('a checkout that starts a free trial', () => {
         expect(said()).not.toContain('Free for');
         await toReview();
         expect(said()).toContain('Free for 14 days');
-        expect(said()).toContain('Cancel anytime before day 14 and nothing is charged.');
+        expect(said()).toContain('Cancel anytime before day 14 and Mesub will charge you nothing.');
         expect(screen.getByRole('button', { name: 'Start free trial' })).toBeTruthy();
     });
 
@@ -484,13 +484,15 @@ describe('a trial in the list and in Manage', () => {
         expect(item.getByText('Free trial').getAttribute('data-mesub-status')).toBe('trialing');
         expect(item.getByText('First charge').nextElementSibling!.textContent).toBe(until);
         expect(
-            item.getByText(`Free trial until ${until}. Cancel before then and nothing is charged.`),
+            item.getByText(
+                `Free trial until ${until}. Cancel before then and Mesub will charge you nothing.`,
+            ),
         ).toBeTruthy();
         expect(await item.findByText('every 30 days')).toBeTruthy();
         expect(item.getByText('Pays from')).toBeTruthy();
 
         fireEvent.click(item.getByRole('button', { name: 'Cancel' }));
-        expect(said()).toContain(`You keep access until ${until}. Nothing is charged.`);
+        expect(said()).toContain(`You keep access until ${until}. Mesub will charge you nothing.`);
         await press('Cancel subscription');
         await heading('Subscription cancelled');
         expect(said()).toContain(`You keep access until ${until}.`);
@@ -513,7 +515,7 @@ describe('a trial in the list and in Manage', () => {
     });
 
     describe('once its end is past, on a page left open', () => {
-        const PROMISE = /nothing (more )?is charged/i;
+        const PROMISE = /nothing (more )?is charged|charges? you nothing/i;
         const late = 'Your free trial has ended: the first charge may already have been taken.';
 
         it('stops promising, in the list and in a cancel window already open', async () => {
@@ -686,7 +688,7 @@ describe('a trial in the list and in Manage', () => {
         const [first, second] = screen.getAllByRole('listitem');
 
         expect(first!.textContent).toContain(
-            'Cancelled during the free trial: nothing is charged. Resume before it ends',
+            'Cancelled during the free trial: Mesub will charge you nothing. Resume before it ends',
         );
         fireEvent.click(within(first!).getByRole('button', { name: 'Resume' }));
         expect(said()).toContain(
@@ -758,7 +760,7 @@ describe('a trial in the list and in Manage', () => {
         });
         fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
         expect(said()).toContain('The cancel takes effect when the current period on Solana ends');
-        expect(said()).not.toMatch(/nothing (more )?is charged/i);
+        expect(said()).not.toMatch(/nothing (more )?is charged|charges? you nothing/i);
 
         await press('Cancel subscription');
         await heading('Subscription cancelled');
@@ -993,7 +995,7 @@ describe('resume_until, how long a cancellation can be taken back', () => {
         list([row]);
         const card = await item();
         expect(card.textContent).toContain(
-            `Cancelled during the free trial: nothing is charged. Resume before ${moment(row.resume_until)}`,
+            `Cancelled during the free trial: Mesub will charge you nothing. Resume before ${moment(row.resume_until)}`,
         );
 
         await act(() => vi.advanceTimersByTimeAsync(3 * DAY + 5_000));
